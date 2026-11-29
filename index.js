@@ -18,6 +18,19 @@ import { createSyncClient } from './sync-client.js';
   const VERSION = PERSONA_VERSION;
   const NS = 'yantai-persona-studio';
   const root = globalThis;
+  // 移动端浏览器 / WebView 破除 style.css 强缓存，确保每次升级样式立即可见
+  try {
+    const cssLinks = root.document?.querySelectorAll?.('link[rel="stylesheet"][href*="yantai-persona-studio/style.css"]');
+    if (cssLinks?.length) {
+      for (const link of cssLinks) {
+        const href = String(link.getAttribute('href') || '');
+        if (!href.includes(`v=${VERSION}`)) {
+          const base = href.split('?')[0];
+          link.setAttribute('href', `${base}?v=${encodeURIComponent(VERSION)}`);
+        }
+      }
+    }
+  } catch { /* ignore */ }
   const CONTROL_REGISTRY_KEY = Symbol.for('yantai.control.registry.v1');
   const RUNTIME_KEY = '__yantaiPersonaStudioRuntime';
   const previousRuntime = root[RUNTIME_KEY];
