@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.1.11",
+  "latest": "1.1.12",
   "releases": [
+    {
+      "version": "1.1.12",
+      "branch": "v1.1.12",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "人设档案新增「点击完整浏览」只读详情弹窗：在「人设档案」列表（或「当前」页）轻点人设卡片或头像即可弹出优雅的只读档案预览，完整展示不截断的人设描述、3:4 立绘与虚化背景、备注、标签与绑定世界书（支持自由划词复制、零误改风险），底部顺手提供「设为当前」与「去编辑」快捷按钮，Esc 或点击空白处一键关闭。"
+    },
     {
       "version": "1.1.11",
       "branch": "v1.1.11",

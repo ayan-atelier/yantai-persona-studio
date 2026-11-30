@@ -166,3 +166,77 @@ test('Persona Studio library hides all tag chrome when no persona is tagged and 
   assert.ok(editorHtml.includes('女大'), '编辑页自动预填外部旧标签');
   assert.ok(editorHtml.includes('男高'), '编辑页推荐栏显示其他已有常用标签');
 });
+
+
+test('v1.1.12 clicking persona card opens full untruncated read-only preview modal', () => {
+  const prevDoc = globalThis.document;
+  const createdNodes = [];
+  const rootChildren = [];
+  const mockRoot = {
+    querySelector(sel) {
+      if (sel === '.ytps-preview-overlay') {
+        return rootChildren.find(c => c.className === 'ytps-preview-overlay') || null;
+      }
+      return null;
+    },
+    appendChild(node) {
+      rootChildren.push(node);
+      return node;
+    },
+  };
+  globalThis.document = {
+    createElement(tag) {
+      const el = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        dataset: {},
+        attrs: {},
+        innerHTML: '',
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        remove() {
+          const idx = rootChildren.indexOf(this);
+          if (idx >= 0) rootChildren.splice(idx, 1);
+        },
+      };
+      createdNodes.push(el);
+      return el;
+    },
+  };
+
+  try {
+    const longDesc = '甲'.repeat(260) + '结尾暗藏彩蛋';
+    const app = createApp();
+    app.root = mockRoot;
+    app.state.personas = [
+      {
+        id: 'p_long.png',
+        name: '江淮',
+        title: '南下修书的落魄举人',
+        description: longDesc,
+        lorebook: '江南风物志',
+        avatarRef: '/User Avatars/p_long.png',
+        isCurrent: false,
+        isDefault: true,
+      },
+    ];
+    app.state.personaMeta = { 'p_long.png': { tags: ['古风', '悬疑'] } };
+
+    const rowHtml = app.personaRow(app.state.personas[0]);
+    assert.ok(rowHtml.includes('data-action="preview-persona"'), '卡片应绑定点击预览动作');
+    assert.equal(rowHtml.includes('结尾暗藏彩蛋'), false, '列表卡片仍保持摘要截断');
+
+    app.previewPersona('p_long.png');
+    const overlay = mockRoot.querySelector('.ytps-preview-overlay');
+    assert.ok(overlay, '应弹出只读详情预览层');
+    assert.ok(overlay.innerHTML.includes('结尾暗藏彩蛋'), '预览弹窗应完整显示不截断正文');
+    assert.ok(overlay.innerHTML.includes('江南风物志'), '预览弹窗应显示绑定世界书');
+    assert.ok(overlay.innerHTML.includes('古风') && overlay.innerHTML.includes('悬疑'), '预览弹窗应显示标签');
+    assert.ok(overlay.innerHTML.includes('data-action="preview-use-persona"'), '非当前人设应提供「设为当前」按钮');
+    assert.ok(overlay.innerHTML.includes('data-action="preview-edit-persona"'), '预览弹窗应提供「去编辑」按钮');
+
+    app.closePersonaPreview();
+    assert.equal(mockRoot.querySelector('.ytps-preview-overlay'), null, '关闭后应卸载预览层');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

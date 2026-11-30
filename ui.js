@@ -122,8 +122,9 @@ class App {
     return this;
   }
   open() { if (!this.mount()) return null; this.visible = true; this.render(); return this; }
-  close() { this.visible = false; if (this.root && !this.root.hidden) this.root.hidden = true; return this; }
+  close() { this.closePersonaPreview(); this.visible = false; if (this.root && !this.root.hidden) this.root.hidden = true; return this; }
   dispose() {
+    this.closePersonaPreview();
     this.fileInput?.remove?.();
     this.root?.remove?.();
     this.fileInput = null;
@@ -218,7 +219,11 @@ class App {
     const curTagsHtml = curTags.length
       ? '<div class="ytps-row-tags ytps-current-tags" role="list" aria-label="人设标签">' + curTags.map(tag => this.renderTagPill(tag, { staticPill: true })).join('') + '</div>'
       : '';
-    return '<div class="ytps-current"><div class="ytps-current-avatar">' + (p.avatarRef ? '<img src="' + esc(p.avatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + '</div><h2>' + esc(name) + '</h2>' + curTagsHtml + '<p>' + esc(short(desc, 260)) + '</p></div></div>' +
+    const canPreviewCurrent = Boolean(p?.id);
+    const currentClickAttrs = canPreviewCurrent
+      ? ' data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="点击完整浏览这份人设"'
+      : '';
+    return '<div class="ytps-current' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + currentClickAttrs + '><div class="ytps-current-avatar">' + (p.avatarRef ? '<img src="' + esc(p.avatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + '</div><h2>' + esc(name) + '</h2>' + curTagsHtml + '<p>' + esc(short(desc, 260)) + '</p></div></div>' +
       '<div class="ytps-section-title"><strong>绑定到：</strong></div>' +
       '<div class="ytps-binding-grid" role="group" aria-label="绑定到">' + rows.map(([scope, label]) => { const active = this.state.current?.scope === scope; return '<button class="ytps-choice ' + (active ? 'is-active' : '') + '" data-action="bind-current" data-scope="' + scope + '" data-mode="' + (active ? 'none' : 'bind') + '" aria-pressed="' + active + '" title="' + (active ? '再次点击解除绑定' : '绑定到' + label) + '">' + label + (active ? ' <i class="fa-solid fa-link" aria-hidden="true"></i>' : '') + '</button>'; }).join('') + '</div>';
   }
@@ -431,7 +436,7 @@ class App {
     const tagsHtml = rowTags.length
       ? '<div class="ytps-row-tags" role="list" aria-label="人设标签">' + rowTags.map(tag => this.renderTagPill(tag, { active: Boolean(activeTagKeys?.has?.(tag.name.toLocaleLowerCase())) })).join('') + '</div>'
       : '';
-    return '<article class="ytps-persona-row ' + (p.isCurrent ? 'is-current' : '') + (p.avatarMissing ? ' is-orphan' : '') + '"><div class="ytps-row-avatar">' + avatarHtml + '<span class="ytps-image-fade"></span></div><div class="ytps-row-main"><div class="ytps-row-title"><strong>' + esc(p.name) + '</strong><span class="ytps-binding-inline">（' + esc(binding) + '）</span>' + (p.isDefault ? '<span class="ytps-chip">默认</span>' : '') + warnChip + '</div><div class="ytps-row-meta"><small>' + esc(note) + '</small><div class="ytps-row-primary">' + useAction + '</div></div><p>' + esc(short(p.description || '暂无描述', 155)) + '</p>' + tagsHtml + '</div><div class="ytps-row-actions"><label class="ytps-persona-group"><select data-field="personaGroup" data-id="' + esc(p.id) + '" aria-label="移动' + esc(p.name) + '到分组">' + groupOptions + '</select></label><div class="ytps-row-tools"><button class="ytps-icon-btn" data-action="edit-persona" data-id="' + esc(p.id) + '" title="编辑人设"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn" data-action="copy-persona" data-id="' + esc(p.id) + '" title="复制人设"><i class="fa-solid fa-copy"></i></button><button class="ytps-icon-btn ytps-danger" data-action="delete-persona" data-id="' + esc(p.id) + '" title="删除人设"><i class="fa-solid fa-trash"></i></button></div></div></article>';
+    return '<article class="ytps-persona-row ' + (p.isCurrent ? 'is-current' : '') + (p.avatarMissing ? ' is-orphan' : '') + '"><div class="ytps-row-avatar" data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="点击完整浏览人设档案">' + avatarHtml + '<span class="ytps-image-fade"></span></div><div class="ytps-row-main" data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="点击完整浏览人设档案"><div class="ytps-row-title"><strong>' + esc(p.name) + '</strong><span class="ytps-binding-inline">（' + esc(binding) + '）</span>' + (p.isDefault ? '<span class="ytps-chip">默认</span>' : '') + warnChip + '</div><div class="ytps-row-meta"><small>' + esc(note) + '</small><div class="ytps-row-primary">' + useAction + '</div></div><p>' + esc(short(p.description || '暂无描述', 155)) + '</p>' + tagsHtml + '</div><div class="ytps-row-actions"><label class="ytps-persona-group"><select data-field="personaGroup" data-id="' + esc(p.id) + '" aria-label="移动' + esc(p.name) + '到分组">' + groupOptions + '</select></label><div class="ytps-row-tools"><button class="ytps-icon-btn" data-action="edit-persona" data-id="' + esc(p.id) + '" title="编辑人设"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn" data-action="copy-persona" data-id="' + esc(p.id) + '" title="复制人设"><i class="fa-solid fa-copy"></i></button><button class="ytps-icon-btn ytps-danger" data-action="delete-persona" data-id="' + esc(p.id) + '" title="删除人设"><i class="fa-solid fa-trash"></i></button></div></div></article>';
   }
   editorPersona() {
     if (this.state.activeTab === 'create' || this.state.creatingPersona) return {};
@@ -547,6 +552,108 @@ class App {
     box.className = 'ytps-lightbox';
     box.innerHTML = '<button class="ytps-lightbox-close" data-action="lightbox-close" title="关闭"><i class="fa-solid fa-xmark"></i></button><figure><img src="' + esc(url) + '"' + (fallback ? ' data-fallback-src="' + esc(fallback) + '"' : '') + ' alt=""><figcaption>' + esc(name) + '</figcaption></figure>';
     this.root.appendChild(box);
+  }
+  closePersonaPreview() {
+    if (this._previewKeyHandler) {
+      document.removeEventListener?.('keydown', this._previewKeyHandler, true);
+      this._previewKeyHandler = null;
+    }
+    this.previewOverlay?.remove?.();
+    this.previewOverlay = null;
+    document.getElementById?.('ytps-persona-preview-overlay')?.remove?.();
+    this.root?.querySelector?.('.ytps-preview-overlay')?.remove?.();
+  }
+  previewPersona(id) {
+    const wanted = String(id || '').trim();
+    const mountParent = document.body || this.root;
+    if (!wanted || !mountParent) return;
+    const p =
+      (this.state.personas || []).find(item => String(item.id) === wanted) ||
+      (String(this.state.current?.persona?.id || '') === wanted ? this.state.current.persona : null);
+    if (!p) return;
+
+    this.closePersonaPreview();
+    const binding = this.personaBindingLabel(p);
+    const note = String(p.title || '').trim();
+    const desc = String(p.description || '').trim();
+    const lorebook = String(p.lorebook || '').trim();
+    const tags = this.personaTagsFor(p);
+    const avatar = p.avatarRef && !p.avatarMissing ? p.avatarRef : '';
+    const avatarFallback = galleryFallbackUrl(avatar, 'persona');
+    const charCount = [...desc].length;
+
+    const ambientHtml = avatar
+      ? '<img class="ytps-preview-ambient" src="' + esc(avatar) + '"' + (avatarFallback ? ' data-fallback-src="' + esc(avatarFallback) + '"' : '') + ' alt="" aria-hidden="true">'
+      : '';
+    const portraitHtml = avatar
+      ? '<img src="' + esc(avatar) + '"' + (avatarFallback ? ' data-fallback-src="' + esc(avatarFallback) + '"' : '') + ' alt="' + esc(p.name || '人设头像') + '">'
+      : '<i class="fa-solid fa-user"></i>';
+    const tagsHtml = tags.length
+      ? '<div class="ytps-row-tags ytps-preview-tags" role="list" aria-label="人设标签">' + tags.map(tag => this.renderTagPill(tag, { staticPill: true })).join('') + '</div>'
+      : '';
+    const lorebookHtml = lorebook
+      ? '<div class="ytps-preview-meta-pill"><i class="fa-solid fa-book-open"></i><span>世界书：' + esc(lorebook) + '</span></div>'
+      : '';
+    const useBtnHtml = p.isCurrent
+      ? '<span class="ytps-current-state" role="status">当前生效中</span>'
+      : '<button class="ytps-btn ytps-primary" data-action="preview-use-persona" data-id="' + esc(p.id) + '" type="button">设为当前</button>';
+
+    const overlay = document.createElement('div');
+    overlay.id = 'ytps-persona-preview-overlay';
+    overlay.className = 'ytps-preview-overlay';
+    overlay.dataset.action = 'preview-persona-backdrop';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', (p.name || '人设') + ' · 档案详情');
+    overlay.innerHTML =
+      '<div class="ytps-preview-card">' +
+        '<div class="ytps-preview-hero">' +
+          ambientHtml +
+          '<button class="ytps-preview-close" data-action="preview-persona-close" type="button" title="关闭预览" aria-label="关闭预览"><i class="fa-solid fa-xmark"></i></button>' +
+          '<div class="ytps-preview-portrait">' + portraitHtml + '</div>' +
+          '<div class="ytps-preview-heading">' +
+            '<div class="ytps-preview-title-row"><h3>' + esc(p.name || '未命名人设') + '</h3><span class="ytps-chip">' + esc(binding) + '</span>' + (p.isDefault ? '<span class="ytps-chip">默认</span>' : '') + '</div>' +
+            (note ? '<div class="ytps-preview-note">' + esc(note) + '</div>' : '') +
+            tagsHtml +
+            lorebookHtml +
+          '</div>' +
+        '</div>' +
+        '<div class="ytps-preview-body">' +
+          '<div class="ytps-preview-body-head"><span>人设完整设定</span><small>' + (desc ? ('共 ' + charCount + ' 字') : '暂无描述') + '</small></div>' +
+          '<div class="ytps-preview-desc' + (desc ? '' : ' is-empty') + '">' + esc(desc || '这份人设还没有填写描述内容，可以点下方「去编辑」补充。') + '</div>' +
+        '</div>' +
+        '<div class="ytps-preview-footer">' +
+          '<div class="ytps-preview-footer-left">' + useBtnHtml + '</div>' +
+          '<div class="ytps-preview-footer-right">' +
+            '<button class="ytps-btn" data-action="preview-edit-persona" data-id="' + esc(p.id) + '" type="button"><i class="fa-solid fa-pen"></i> 去编辑</button>' +
+            '<button class="ytps-btn ytps-quiet" data-action="preview-persona-close" type="button">关闭</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    overlay.addEventListener?.('touchstart', event => { event.stopPropagation(); }, { passive: true });
+    overlay.addEventListener?.('mousedown', event => { event.stopPropagation(); });
+    overlay.addEventListener?.('pointerdown', event => { event.stopPropagation(); });
+    overlay.addEventListener?.('click', event => this.onClick(event));
+    overlay.addEventListener?.('error', event => {
+      const image = event.target;
+      if (image?.tagName !== 'IMG' || image.dataset?.ytpsFallbackTried !== undefined) return;
+      const fallback = image.dataset?.fallbackSrc;
+      if (!fallback || image.src === fallback) return;
+      image.dataset.ytpsFallbackTried = '1';
+      image.src = fallback;
+    }, true);
+
+    this.previewOverlay = overlay;
+    mountParent.appendChild(overlay);
+    this._previewKeyHandler = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closePersonaPreview();
+      }
+    };
+    document.addEventListener?.('keydown', this._previewKeyHandler, true);
   }
   assetCard(a) {
     const selected = this.state.selectedAssetId && String(this.state.selectedAssetId) === String(a.id);
@@ -729,7 +836,12 @@ class App {
     return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span><button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">请和 Milo 描述一下你想要的人设感觉，无论是几个词、一两句想法，还是基于上一轮方向继续打磨都可以～定稿后可一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label></div>' + history + busyNotice + '<div class="ytps-ai-composer"><textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="请和 Milo 描述一下你想要的人设感觉……">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><small>Ctrl/⌘ + Enter 发送</small><div class="ytps-ai-quick-actions"><button class="ytps-btn ytps-quiet" data-action="new-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>新开一段</button><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button></div>' + primaryActionBtn + '</div></div></section></div>';
   }
   async onClick(event) {
-    const el = event.target.closest('[data-action]'); if (!el || !this.root.contains(el)) return;
+    const el = event.target.closest('[data-action]');
+    const inScope = Boolean(
+      el && (this.root?.contains?.(el) || this.previewOverlay?.contains?.(el)),
+    );
+    if (!inScope) return;
+    if (el.dataset.action === 'preview-persona-backdrop' && event.target !== el) return;
     event.preventDefault();
     event.stopPropagation();
     const action = el.dataset.action;
@@ -869,9 +981,23 @@ class App {
     }
     if (action === 'preview-asset') { this.previewAsset(el.dataset.url, el.dataset.name || '图库预览', el.dataset.fallback || ''); return; }
     if (action === 'lightbox-close') { el.closest('.ytps-lightbox')?.remove?.(); return; }
-    if (action === 'edit-persona' || action === 'open-editor') {
+    if (action === 'preview-persona') { this.previewPersona(el.dataset.id); return; }
+    if (action === 'preview-persona-close') { this.closePersonaPreview(); return; }
+    if (action === 'preview-persona-backdrop') {
+      if (event.target === el) this.closePersonaPreview();
+      return;
+    }
+    if (action === 'preview-use-persona') {
+      const targetId = el.dataset.id;
+      this.closePersonaPreview();
+      try { await this.call('usePersona', targetId); } catch (error) { this.options.report?.(error.message || String(error), 'error'); }
+      return;
+    }
+    if (action === 'preview-edit-persona' || action === 'edit-persona' || action === 'open-editor') {
+      const targetId = String(el.dataset.id || '').trim();
+      this.closePersonaPreview();
       this.state.creatingPersona = false;
-      this.state.editingPersonaId = el.dataset.id || '';
+      this.state.editingPersonaId = targetId;
       this.setLocalUi({ tab: 'editor', editingPersonaId: this.state.editingPersonaId });
       this.state.editorDraft = null;
       this.state.activeTab = 'editor';
@@ -1146,6 +1272,20 @@ class App {
     }
   }
   onKeyDown(event) {
+    if (event.key === 'Escape' && this.root?.querySelector?.('.ytps-preview-overlay')) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePersonaPreview();
+      return;
+    }
+    const previewTrigger = event.target?.closest?.('[data-action="preview-persona"]');
+    if (previewTrigger && (event.key === 'Enter' || event.key === ' ') && !event.isComposing) {
+      if (event.target === previewTrigger) {
+        event.preventDefault();
+        this.previewPersona(previewTrigger.dataset.id);
+        return;
+      }
+    }
     if (event.target?.dataset?.field === 'editorTagInput') {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
