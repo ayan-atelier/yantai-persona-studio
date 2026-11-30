@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.1.12",
+  "latest": "1.1.13",
   "releases": [
+    {
+      "version": "1.1.13",
+      "branch": "v1.1.13",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "无损透传原生人设按钮区（.persona_controls_buttons_block）中的第三方扩展入口：安装 Persona Weaver (st-persona-weaver) 等第三方人设插件时自动在人设馆顶栏映射出对应触发按钮，未安装第三方人设插件时零多余按钮；Milo 人设助手新增「保留当前人设微调」选项，锁住母版人设姓名与核心性格底色、只结合当前角色卡背景微调身份与关系，候选卡片支持一键「导入并绑给当前角色」（自动沿用原人设头像、分组与标签）；加固 iOS 设备点击人设卡片完整浏览弹窗的防触控穿透保护与老版 iOS 纯色兜底。"
+    },
     {
       "version": "1.1.12",
       "branch": "v1.1.12",

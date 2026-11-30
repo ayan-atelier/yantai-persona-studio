@@ -822,7 +822,7 @@ export async function removeLegacyGalleryAvatar(file, { context = getStContext()
 }
 
 /** Create a persona directly from the extension workspace without opening the native drawer. */
-export async function createNativePersona({ name, title = '', description = '', position, depth, role, lorebook = '' } = {}, context = getStContext(), api = null) {
+export async function createNativePersona({ name, title = '', description = '', position, depth, role, lorebook = '', sourceAvatarId = '' } = {}, context = getStContext(), api = null) {
   const personaName = String(name || '').trim();
   if (!personaName) throw new Error('请先填写人设名称。');
   const native = api || await nativeApi();
@@ -835,7 +835,18 @@ export async function createNativePersona({ name, title = '', description = '', 
   markPersonaModifiedLocally(avatarId);
   const descriptor = { description: String(description || ''), title: String(title || ''), position, depth, role, lorebook: String(lorebook || '') };
 
-  const response = await fetch('/img/user-default.png', { cache: 'no-cache' });
+  let response = null;
+  const cleanSourceId = String(sourceAvatarId || '').trim();
+  if (cleanSourceId) {
+    const rawAvatarUrl = typeof native?.getUserAvatar === 'function' ? String(native.getUserAvatar(cleanSourceId) || '') : '';
+    const sourceUrl = /^(?:https?:|data:|blob:)/i.test(rawAvatarUrl)
+      ? rawAvatarUrl
+      : '/User Avatars/' + encodeURIComponent(avatarFileName(cleanSourceId) || cleanSourceId);
+    response = await fetch(sourceUrl, { cache: 'no-cache' }).catch(() => null);
+  }
+  if (!response?.ok) {
+    response = await fetch('/img/user-default.png', { cache: 'no-cache' });
+  }
   if (!response.ok) throw new Error(`创建人设头像失败：${response.statusText}`);
   const blob = await response.blob();
   const file = typeof File === 'function' ? new File([blob], 'persona-default.png', { type: blob.type || 'image/png' }) : blob;

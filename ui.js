@@ -12,6 +12,14 @@ const TABS = {
 };
 const UNCATEGORIZED_GROUP = '__uncategorized__';
 const LOCAL_UI_STORAGE_KEY = 'yantai-persona-studio.ui.v1';
+const NATIVE_PERSONA_CONTROL_IDS = new Set([
+  'persona_rename_button',
+  'sync_name_button',
+  'persona_lore_button',
+  'persona_set_image_button',
+  'persona_duplicate_button',
+  'persona_delete_button',
+]);
 function uiStorage() { try { return globalThis.sessionStorage || globalThis.localStorage; } catch (_) { return null; } }
 function readLocalUi() {
   const fallback = { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] };
@@ -167,13 +175,61 @@ class App {
   }
   call(name, ...args) { const fn = this.options.actions?.[name]; if (typeof fn !== 'function') return Promise.resolve(); try { return Promise.resolve(fn(...args)); } catch (error) { this.options.report?.(error.message || String(error), 'error'); return Promise.reject(error); } }
   sourceLabel(scope) { return ({ session: '未绑定', chat: '当前存档', card: '当前角色卡', global: '当前默认', none: '未绑定' }[scope] || '未绑定'); }
+  discoverExternalPersonaTools() {
+    this._externalToolEls = new Map();
+    if (typeof document === 'undefined') return [];
+    const block = this.host || document.querySelector?.('#persona-management-block');
+    const containers = block?.querySelectorAll
+      ? [...block.querySelectorAll('.persona_controls_buttons_block')]
+      : [...(document.querySelectorAll?.('.persona_controls_buttons_block') || [])];
+    if (!containers.length) return [];
+    const found = [];
+    const seen = new Set();
+    let seq = 0;
+    for (const box of containers) {
+      if (!box || this.root?.contains?.(box)) continue;
+      const children = box.children ? [...box.children] : [];
+      for (const node of children) {
+        if (!node || this.root?.contains?.(node)) continue;
+        const id = String(node.id || '').trim();
+        if (id && (NATIVE_PERSONA_CONTROL_IDS.has(id) || id.startsWith('ytps-') || id.startsWith('yt-persona-'))) continue;
+        if (node.classList?.contains?.('displayNone') || node.style?.display === 'none' || node.hidden) continue;
+        const tag = String(node.tagName || '').toUpperCase();
+        const isInteractive = tag === 'BUTTON' || tag === 'A'
+          || node.classList?.contains?.('menu_button')
+          || node.classList?.contains?.('interactable')
+          || node.getAttribute?.('role') === 'button'
+          || Boolean(id);
+        if (!isInteractive) continue;
+        const key = id || ('ext_tool_' + (++seq));
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rawTitle = String(node.getAttribute?.('title') || node.getAttribute?.('aria-label') || node.textContent || id || '第三方插件').replace(/\s+/g, ' ').trim();
+        const label = short(rawTitle.replace(/\s*[（(].*$/, '').trim() || rawTitle, 14);
+        const clsList = String(node.className || '').split(/\s+/).filter(Boolean);
+        const faStyle = clsList.find(c => c === 'fa-solid' || c === 'fa-regular' || c === 'fa-brands' || c === 'fas' || c === 'far' || c === 'fab') || '';
+        const faIcon = clsList.find(c => /^fa-[a-z0-9-]+$/i.test(c) && !['fa-solid', 'fa-regular', 'fa-brands', 'fa-fw', 'fa-lg', 'fa-sm', 'fa-xs', 'fa-2x', 'fa-spin'].includes(c)) || '';
+        const innerIcon = !faIcon && node.querySelector ? node.querySelector('i[class*="fa-"]') : null;
+        const iconClass = faIcon
+          ? ((faStyle || 'fa-solid') + ' ' + faIcon)
+          : (innerIcon?.className ? String(innerIcon.className) : 'fa-solid fa-puzzle-piece');
+        this._externalToolEls.set(key, node);
+        found.push({ key, id, title: rawTitle, label, iconClass });
+      }
+    }
+    return found;
+  }
   render() {
     if (!this.root) return;
     const tab = this.state.activeTab || 'current';
+    const externalTools = this.discoverExternalPersonaTools();
+    const extBarHtml = externalTools.length > 0
+      ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
+      : '';
     // The host already provides the surrounding persona-management title.
     // Keep this takeover focused on the four working tabs instead of adding a
     // second branded header and a low-discoverability collapse arrow.
-    this.root.innerHTML = '<nav class=\"ytps-tabs\">' + Object.keys(TABS).map(key => '<button class=\"ytps-tab ' + (tab === key ? 'is-active' : '') + '\" data-action=\"tab\" data-tab=\"' + key + '\"><i class=\"fa-solid ' + TABS[key].icon + '\"></i><span>' + TABS[key].label + '</span></button>').join('') + '</nav>' +
+    this.root.innerHTML = '<div class="ytps-tabs-shell' + (externalTools.length > 0 ? ' has-ext-tools' : '') + '"><nav class=\"ytps-tabs\">' + Object.keys(TABS).map(key => '<button class=\"ytps-tab ' + (tab === key ? 'is-active' : '') + '\" data-action=\"tab\" data-tab=\"' + key + '\"><i class=\"fa-solid ' + TABS[key].icon + '\"></i><span>' + TABS[key].label + '</span></button>').join('') + '</nav>' + extBarHtml + '</div>' +
       '<div class=\"ytps-body\">' + this.view() + '</div>';
     if (this.root.hidden !== !this.visible) this.root.hidden = !this.visible;
     this.syncDrawerListHeight(tab);
@@ -645,6 +701,7 @@ class App {
     }, true);
 
     this.previewOverlay = overlay;
+    this._previewOpenedAt = Date.now();
     mountParent.appendChild(overlay);
     this._previewKeyHandler = event => {
       if (event.key === 'Escape') {
@@ -726,8 +783,10 @@ class App {
     }
     return null;
   }
-  renderProposalCards(candidates = [], { turnKey = 'live', turnIndex = -1, streaming = false } = {}) {
+  renderProposalCards(candidates = [], { turnKey = 'live', turnIndex = -1, streaming = false, refineSourceId = '' } = {}) {
     if (!Array.isArray(candidates) || !candidates.length) return '';
+    const hasActiveCard = Boolean(this.state.target?.cardKey && this.state.target.cardKey !== 'no-card');
+    const inheritId = String(refineSourceId || (this.state.refineCurrentPersona ? this.state.current?.persona?.id : '') || '').trim();
     const cards = candidates.slice(0, 2).map((item, idx) => {
       const name = inferCandidateName(item, idx);
       const title = String(item?.title || ('方向 ' + (idx + 1))).trim();
@@ -737,16 +796,21 @@ class App {
       let actionsHtml = '';
       if (!streaming && body && turnIndex >= 0) {
         if (imported) {
+          const cachedMeta = this.state.importedCandidates?.[`${turnKey}:${idx}`];
+          const alreadyBoundCard = Boolean(cachedMeta?.boundCard);
           actionsHtml = '<div class="ytps-ai-proposal-actions">'
-            + '<span class="ytps-ai-imported-badge"><i class="fa-solid fa-circle-check"></i> ' + (imported.isCurrent ? '已导入并启用' : '已存入档案') + ' · ' + esc(imported.name) + '</span>'
+            + '<span class="ytps-ai-imported-badge"><i class="fa-solid fa-circle-check"></i> ' + (alreadyBoundCard ? '已导入并绑给当前角色' : imported.isCurrent ? '已导入并启用' : '已存入档案') + ' · ' + esc(imported.name) + '</span>'
+            + (hasActiveCard && !alreadyBoundCard ? '<button class="ytps-btn ytps-primary ytps-proposal-btn" data-action="bind-candidate-card" data-id="' + esc(imported.id) + '" data-turn-key="' + esc(turnKey) + '" data-cand="' + idx + '"><i class="fa-solid fa-link"></i> 绑给当前角色</button>' : '')
             + (!imported.isCurrent ? '<button class="ytps-btn ytps-primary ytps-proposal-btn" data-action="use" data-id="' + esc(imported.id) + '"><i class="fa-solid fa-check"></i> 设为当前</button>' : '')
             + '<button class="ytps-btn ytps-proposal-btn" data-action="open-editor" data-id="' + esc(imported.id) + '"><i class="fa-solid fa-pen-to-square"></i> 编辑 / 换头像</button>'
             + '<button class="ytps-btn ytps-quiet ytps-proposal-btn" data-action="copy-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '"><i class="fa-regular fa-copy"></i> 复制</button>'
             + '</div>';
         } else {
+          const inheritAttr = inheritId ? ' data-inherit-from="' + esc(inheritId) + '"' : '';
           actionsHtml = '<div class="ytps-ai-proposal-actions">'
-            + '<button class="ytps-btn ytps-primary ytps-proposal-btn" data-action="import-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '" data-turn-key="' + esc(turnKey) + '" data-activate="1"><i class="fa-solid fa-user-check"></i> 导入酒馆并启用</button>'
-            + '<button class="ytps-btn ytps-proposal-btn" data-action="import-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '" data-turn-key="' + esc(turnKey) + '" data-activate="0"><i class="fa-solid fa-folder-plus"></i> 仅存入档案</button>'
+            + (hasActiveCard ? '<button class="ytps-btn ytps-primary ytps-proposal-btn" data-action="import-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '" data-turn-key="' + esc(turnKey) + '" data-activate="1" data-bind-card="1"' + inheritAttr + '><i class="fa-solid fa-link"></i> 导入并绑给当前角色</button>' : '')
+            + '<button class="ytps-btn ' + (hasActiveCard ? '' : 'ytps-primary ') + 'ytps-proposal-btn" data-action="import-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '" data-turn-key="' + esc(turnKey) + '" data-activate="1"' + inheritAttr + '><i class="fa-solid fa-user-check"></i> 导入酒馆并启用</button>'
+            + '<button class="ytps-btn ytps-proposal-btn" data-action="import-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '" data-turn-key="' + esc(turnKey) + '" data-activate="0"' + inheritAttr + '><i class="fa-solid fa-folder-plus"></i> 仅存入档案</button>'
             + '<button class="ytps-btn ytps-quiet ytps-proposal-btn" data-action="copy-candidate" data-turn="' + turnIndex + '" data-cand="' + idx + '"><i class="fa-regular fa-copy"></i> 复制正文</button>'
             + '</div>';
         }
@@ -765,7 +829,7 @@ class App {
     const answer = cleaned.reply;
     const proposals = cleaned.proposals.length ? cleaned.proposals : fallbackCandidates;
     const turnKey = String(turn?.turnId || turn?.at || ('turn_' + turnIndex));
-    const cardsHtml = this.renderProposalCards(proposals, { turnKey, turnIndex, streaming: false });
+    const cardsHtml = this.renderProposalCards(proposals, { turnKey, turnIndex, streaming: false, refineSourceId: String(turn?.refineSourceId || '') });
     if (!user && !answer && !cardsHtml) return '';
     return '<article class="ytps-ai-turn">'
       + (user ? '<div class="ytps-ai-bubble ytps-ai-user"><b>你</b><p>' + esc(short(user, 2400)) + '</p></div>' : '')
@@ -833,7 +897,17 @@ class App {
     const primaryActionBtn = this.state.aiBusy
       ? '<button class="ytps-btn ytps-danger ytps-ai-send" data-action="assistant-stop"><i class="fa-solid fa-stop"></i> 停止</button>'
       : '<button class="ytps-btn ytps-primary ytps-ai-send" data-action="assistant-send"><i class="fa-solid fa-paper-plane"></i> 发送</button>';
-    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span><button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">请和 Milo 描述一下你想要的人设感觉，无论是几个词、一两句想法，还是基于上一轮方向继续打磨都可以～定稿后可一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label></div>' + history + busyNotice + '<div class="ytps-ai-composer"><textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="请和 Milo 描述一下你想要的人设感觉……">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><small>Ctrl/⌘ + Enter 发送</small><div class="ytps-ai-quick-actions"><button class="ytps-btn ytps-quiet" data-action="new-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>新开一段</button><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button></div>' + primaryActionBtn + '</div></div></section></div>';
+    const curPersona = this.state.current?.persona || this.state.native || {};
+    const curPersonaName = String(curPersona?.name || '').trim();
+    const hasCurPersona = Boolean(curPersona?.id || curPersonaName);
+    const refineChecked = Boolean(hasCurPersona && this.state.refineCurrentPersona === true);
+    const refineBarHtml = hasCurPersona
+      ? '<label class="ytps-ai-refine-bar' + (refineChecked ? ' is-active' : '') + '" title="锁定当前生效人设的名字与核心底色，仅按当前角色卡背景微调身份与关系，导入时自动沿用原头像与标签"><input type="checkbox" data-field="refineCurrentPersona" ' + (refineChecked ? 'checked' : '') + '><span class="ytps-ai-refine-copy"><b>保留当前人设微调</b><small>以「' + esc(short(curPersonaName || '当前人设', 14)) + '」为母版，按当前角色微调并可一键绑定</small></span></label>'
+      : '';
+    const promptPlaceholder = refineChecked
+      ? '基于「' + (curPersonaName || '当前人设') + '」按当前角色微调：写下想调整的身份或关系（留空直接点发送也会给出两版微调方案）……'
+      : '请和 Milo 描述一下你想要的人设感觉……';
+    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span><button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">请和 Milo 描述一下你想要的人设感觉，无论是几个词、一两句想法，还是基于上一轮方向继续打磨都可以～定稿后可一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label></div>' + refineBarHtml + history + busyNotice + '<div class="ytps-ai-composer"><textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><small>Ctrl/⌘ + Enter 发送</small><div class="ytps-ai-quick-actions"><button class="ytps-btn ytps-quiet" data-action="new-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>新开一段</button><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button></div>' + primaryActionBtn + '</div></div></section></div>';
   }
   async onClick(event) {
     const el = event.target.closest('[data-action]');
@@ -846,6 +920,16 @@ class App {
     event.stopPropagation();
     const action = el.dataset.action;
     if (action === 'close') return this.call('close');
+    if (action === 'trigger-external-tool') {
+      const key = String(el.dataset.extKey || '').trim();
+      const target = this._externalToolEls?.get(key) || (key ? document.getElementById?.(key) : null);
+      if (target && typeof target.click === 'function') {
+        target.click();
+      } else {
+        this.options.report?.('未找到该第三方插件按钮，请刷新后重试。', 'warning');
+      }
+      return;
+    }
     if (action === 'filter-persona-tag') {
       const tag = String(el.dataset.tag || '').trim();
       if (!tag) return;
@@ -984,7 +1068,9 @@ class App {
     if (action === 'preview-persona') { this.previewPersona(el.dataset.id); return; }
     if (action === 'preview-persona-close') { this.closePersonaPreview(); return; }
     if (action === 'preview-persona-backdrop') {
-      if (event.target === el) this.closePersonaPreview();
+      if (event.target === el && Date.now() - (this._previewOpenedAt || 0) >= 260) {
+        this.closePersonaPreview();
+      }
       return;
     }
     if (action === 'preview-use-persona') {
@@ -1122,25 +1208,52 @@ class App {
       this.options.report?.(ok ? '人设正文已复制到剪贴板。' : '复制失败，请手动选中文本复制。', ok ? 'success' : 'warning');
       return;
     }
+    if (action === 'bind-candidate-card') {
+      const targetId = String(el.dataset.id || '').trim();
+      const turnKey = String(el.dataset.turnKey || '');
+      const candIndex = Number(el.dataset.cand);
+      if (!targetId) return;
+      try {
+        await this.call('usePersona', targetId);
+        await this.call('setBinding', 'card', 'bind', targetId);
+        if (turnKey && Number.isFinite(candIndex)) {
+          const cacheKey = `${turnKey}:${candIndex}`;
+          const prevMeta = this.state.importedCandidates?.[cacheKey] || { id: targetId, name: '' };
+          this.state.importedCandidates = {
+            ...(this.state.importedCandidates || {}),
+            [cacheKey]: { ...prevMeta, activated: true, boundCard: true },
+          };
+        }
+        this.render();
+        this.options.report?.('已切换并绑定到当前角色卡！', 'success');
+      } catch (error) {
+        this.options.report?.(error?.message || String(error), 'error');
+      }
+      return;
+    }
     if (action === 'import-candidate') {
       const turnIndex = Number(el.dataset.turn);
       const candIndex = Number(el.dataset.cand);
       const turnKey = String(el.dataset.turnKey || ('turn_' + turnIndex));
       const activate = el.dataset.activate === '1';
+      const bindCard = el.dataset.bindCard === '1';
+      const inheritFromId = String(el.dataset.inheritFrom || '').trim();
       const candidate = this.candidateAt(turnIndex, candIndex);
       if (!candidate) { this.options.report?.('找不到这份候选人设，请刷新页面后重试。', 'error'); return; }
       try {
-        const created = await this.call('importAssistantCandidate', candidate, { activate });
+        const created = await this.call('importAssistantCandidate', candidate, { activate, bindCard, inheritFromId });
         if (created?.id) {
           this.state.importedCandidates = {
             ...(this.state.importedCandidates || {}),
-            [`${turnKey}:${candIndex}`]: { id: created.id, name: created.name, activated: Boolean(created.activated) },
+            [`${turnKey}:${candIndex}`]: { id: created.id, name: created.name, activated: Boolean(created.activated), boundCard: Boolean(created.boundCard) },
           };
           this.render();
           this.options.report?.(
-            created.activated
-              ? `已导入「${created.name}」并切换为当前生效人设！`
-              : `已将「${created.name}」存入酒馆人设档案。`,
+            created.boundCard
+              ? `已导入「${created.name}」并绑定到当前角色卡！`
+              : created.activated
+                ? `已导入「${created.name}」并切换为当前生效人设！`
+                : `已将「${created.name}」存入酒馆人设档案。`,
             'success',
           );
         }
@@ -1152,7 +1265,12 @@ class App {
     if (action === 'new-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.aiPrompt = ''; this.state.suggestions = []; const thread = await this.call('newAssistantThread'); if (thread?.activeThreadKey) this.state.assistantActiveThreadKey = thread.activeThreadKey; this.state.aiSessionFresh = false; this.render(); return; }
     if (action === 'clear-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.suggestions = []; this.state.aiPrompt = ''; await this.call('clearAssistantThread'); this.state.aiSessionFresh = false; this.render(); return; }
     if (action === 'assistant-send') {
-      const request = String(this.state.aiPrompt || '').trim();
+      const refineCurrentPersona = Boolean(this.state.refineCurrentPersona === true && (this.state.current?.persona?.id || this.state.current?.persona?.name));
+      let request = String(this.state.aiPrompt || '').trim();
+      if (!request && refineCurrentPersona) {
+        const curName = String(this.state.current?.persona?.name || '当前人设').trim();
+        request = `请保留「${curName}」的名字与核心性格底色，结合当前角色卡背景给出两版轻度适配微调方案。`;
+      }
       if (!request) { this.options.report?.('先写下你想和 Milo 讨论的内容。', 'info'); return; }
       const hasHistory = this.assistantTurns().length > 0;
       const mode = hasHistory ? 'auto' : 'propose';
@@ -1172,7 +1290,7 @@ class App {
       };
       try {
         const actionName = hasHistory ? 'assistantChat' : 'createDraft';
-        const result = await this.call(actionName, { request, mode, includeCard: this.state.includeCard !== false, includeWorld: this.state.includeWorld === true, includeChat: this.state.includeChat === true, onStream });
+        const result = await this.call(actionName, { request, mode, includeCard: this.state.includeCard !== false, includeWorld: this.state.includeWorld === true, includeChat: this.state.includeChat === true, refineCurrentPersona, onStream });
         if (!result?.__yantaiStale && result?.candidates?.length) this.state.suggestions = result.candidates.slice(0, 2);
         if (!result?.__yantaiStale && result?.draft?.candidates?.length) this.state.suggestions = result.draft.candidates.slice(0, 2);
         if (result?.truncated) {
@@ -1259,6 +1377,10 @@ class App {
       return;
     }
     this.state[field] = value;
+    if (field === 'refineCurrentPersona') {
+      this.render();
+      return;
+    }
     if (field === 'editorTagInput') {
       const persona = this.state.creatingPersona ? {} : this.editorPersona();
       const draft = this.state.editorDraft && String(this.state.editorDraft.id || '') === String(persona.id || '') ? this.state.editorDraft : { id: persona.id || '', tags: this.personaTagsFor(persona).map(t => t.name), tagColors: {} };

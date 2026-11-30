@@ -240,3 +240,135 @@ test('v1.1.12 clicking persona card opens full untruncated read-only preview mod
     globalThis.document = prevDoc;
   }
 });
+
+
+test('v1.1.13 external persona tools passthrough: 仅在检测到第三方人设插件按钮时显示入口，没装插件零多余按钮', async () => {
+  const { createApp } = await import('../ui.js');
+  const prevDoc = globalThis.document;
+
+  const makeMockEl = (tag, { id = '', className = '', title = '', children = [] } = {}) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      className,
+      hidden: false,
+      style: {},
+      children,
+      clicked: 0,
+      classList: {
+        contains: cls => className.split(/\s+/).includes(cls),
+      },
+      getAttribute: attr => (attr === 'title' ? title : attr === 'role' ? 'button' : null),
+      querySelector: () => null,
+      click() { this.clicked += 1; },
+    };
+    return el;
+  };
+
+  try {
+    const nativeBtn = makeMockEl('div', { id: 'persona_rename_button', className: 'menu_button fa-solid fa-pencil', title: 'Rename Persona' });
+    const pwBtn = makeMockEl('div', { id: 'pw_persona_tool_btn', className: 'menu_button fa-solid fa-wand-magic-sparkles interactable', title: '打开人设生成器 (Persona Weaver)' });
+
+    let blockChildren = [nativeBtn];
+    const controlsBox = {
+      children: blockChildren,
+      contains: () => false,
+    };
+    const hostBlock = {
+      querySelectorAll: sel => (sel.includes('persona_controls_buttons_block') ? [controlsBox] : []),
+    };
+
+    globalThis.document = {
+      querySelector: () => hostBlock,
+      querySelectorAll: sel => (sel.includes('persona_controls_buttons_block') ? [controlsBox] : []),
+      getElementById: id => (id === 'pw_persona_tool_btn' ? pwBtn : null),
+    };
+
+    const app = createApp({ actions: {} });
+    app.host = hostBlock;
+    app.root = {
+      innerHTML: '',
+      hidden: false,
+      isConnected: false,
+      style: { removeProperty() {}, setProperty() {} },
+      contains: () => false,
+      querySelector: () => null,
+      closest: () => null,
+    };
+    app.visible = true;
+    app.state = {
+      activeTab: 'current',
+      personas: [],
+      current: { persona: { id: 'p1', name: '叶稚鱼', description: '测试' }, scope: 'global' },
+    };
+
+    // 1. 仅存在酒馆原生按钮时：零多余按钮
+    app.render();
+    assert.equal(app.root.innerHTML.includes('ytps-ext-tools'), false, '未安装第三方人设插件时不得多出任何按钮');
+
+    // 2. 注入 st-persona-weaver 按钮后：自动识别并渲染透传入口，点击代理触发原按钮
+    controlsBox.children = [pwBtn, nativeBtn];
+    app.render();
+    assert.equal(app.root.innerHTML.includes('ytps-ext-tools'), true, '检测到 st-persona-weaver 时应渲染透传入口');
+    assert.equal(app.root.innerHTML.includes('data-ext-key="pw_persona_tool_btn"'), true);
+    assert.equal(app.root.innerHTML.includes('fa-wand-magic-sparkles'), true);
+
+    const fakeTriggerBtn = {
+      dataset: { action: 'trigger-external-tool', extKey: 'pw_persona_tool_btn' },
+      closest: () => fakeTriggerBtn,
+    };
+    app.root.contains = node => node === fakeTriggerBtn;
+    await app.onClick({
+      target: fakeTriggerBtn,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.equal(pwBtn.clicked, 1, '点击透传入口应直接代理触发原插件按钮');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.1.13 Milo refineCurrentPersona prompt & UI card bind button: 保留当前人设微调模式完整传入母版设定并提供一键导入并绑给当前角色', async () => {
+  const { dataPrompt } = await import('../ai.js');
+  const { createApp } = await import('../ui.js');
+
+  const longBaseDesc = '叶稚鱼母版核心性格设定。' + '细节段落。'.repeat(300) + '结尾关键底色不能截断！';
+  const promptText = dataPrompt('propose', {
+    request: '按当前修仙角色卡微调身份',
+    refineCurrentPersona: true,
+    character: { name: '祁冷', description: '冷面剑修' },
+    currentPersona: { id: 'ye.png', name: '叶稚鱼', title: '本体', description: longBaseDesc },
+  }, []);
+
+  assert.ok(promptText.includes('【微调模式：保留当前母版人设】'), '开启微调模式应注入明确的母版保留指令');
+  assert.ok(promptText.includes('叶稚鱼'), '应指明保留母版人设姓名');
+  assert.ok(promptText.includes('结尾关键底色不能截断！'), '微调模式下应放宽母版人设正文上限至 3600 字不提前截断');
+
+  const app = createApp({ actions: {} });
+  app.state = {
+    activeTab: 'assistant',
+    refineCurrentPersona: true,
+    target: { cardKey: 'char:qileng.png', chatId: 'chat1' },
+    current: { persona: { id: 'ye.png', name: '叶稚鱼', description: longBaseDesc }, scope: 'global' },
+    personas: [{ id: 'ye.png', name: '叶稚鱼', description: longBaseDesc }],
+    assistantActiveThreadKey: 't1',
+    assistantThreads: {
+      t1: {
+        id: 't1',
+        target: { cardKey: 'char:qileng.png', chatId: 'chat1' },
+        turns: [{
+          turnId: 'turn1',
+          user: '按当前角色微调',
+          assistant: '保留叶稚鱼底色给你两版微调',
+          refineSourceId: 'ye.png',
+          proposals: [{ id: 'a1', name: '叶稚鱼', title: '适配·同门药修', persona: '叶稚鱼在青云宗药庐长大……' }],
+        }],
+      },
+    },
+  };
+  const html = app.assistant();
+  assert.ok(html.includes('保留当前人设微调'), 'Milo 面板应显示「保留当前人设微调」开关');
+  assert.ok(html.includes('data-bind-card="1"'), '聊天态候选卡片应提供「导入并绑给当前角色」按钮');
+  assert.ok(html.includes('data-inherit-from="ye.png"'), '微调候选导入按钮应透传母版人设 ID 以继承头像和标签');
+});

@@ -960,7 +960,7 @@ import { createSyncClient } from './sync-client.js';
     const current = state.assistantThreads?.[thread.id];
     return Boolean(current && String(current.id || thread.id) === String(thread.id));
   }
-  function appendAssistantTurn(thread, user, result) {
+  function appendAssistantTurn(thread, user, result, meta = {}) {
     if (!thread || !String(user || '').trim() || !result || result.error) return;
     const answer = String(result.reply || result.summary || result.draft?.summary || '').trim();
     const candidates = Array.isArray(result.candidates) ? result.candidates : (Array.isArray(result.draft?.candidates) ? result.draft.candidates : []);
@@ -980,6 +980,7 @@ import { createSyncClient } from './sync-client.js';
     // a compact title/concept trace for continuity.
     const memory = [answer, ...proposalData.map(item => [item.title, item.concept].filter(Boolean).join('：')).filter(Boolean)].filter(Boolean).join('\n');
     if (!answer.trim() && !proposalData.length) return;
+    const refineSourceId = String(meta?.refineSourceId || '').trim();
     thread.turns = [...(Array.isArray(thread.turns) ? thread.turns : []), {
       turnId: makeTurnId(),
       user: String(user).slice(0, 2400),
@@ -987,6 +988,7 @@ import { createSyncClient } from './sync-client.js';
       memory,
       proposals: proposalData,
       mode: String(result.mode || 'propose'),
+      ...(refineSourceId ? { refineSourceId } : {}),
       at: Date.now(),
     }];
     thread.updatedAt = Date.now();
@@ -995,7 +997,18 @@ import { createSyncClient } from './sync-client.js';
     const includeCard = input.includeCard !== false;
     const includeWorld = input.includeWorld === true;
     const includeChat = input.includeChat === true;
-    return { ...snapshot, includeCard, includeWorld, includeChat, character: includeCard ? snapshot.character : '', currentPersona: includeCard ? snapshot.currentPersona : '', worldbook: includeWorld ? snapshot.worldbook : '', chat: includeChat ? snapshot.chat : '' };
+    const refineCurrentPersona = input.refineCurrentPersona === true;
+    return {
+      ...snapshot,
+      includeCard,
+      includeWorld,
+      includeChat,
+      refineCurrentPersona,
+      character: includeCard ? snapshot.character : '',
+      currentPersona: (includeCard || refineCurrentPersona) ? snapshot.currentPersona : '',
+      worldbook: includeWorld ? snapshot.worldbook : '',
+      chat: includeChat ? snapshot.chat : '',
+    };
   }
   function nativeGallery() {
     const ctx = adapter.context();
@@ -2082,7 +2095,10 @@ import { createSyncClient } from './sync-client.js';
         if (assistantAbortController === controller) assistantAbortController = null;
         const destination = responseDestination(target, thread);
         if (!generationIsCurrent(destination.target, token, destination.thread)) return { ...result, __yantaiStale: true };
-        appendAssistantTurn(destination.thread, input?.request || '', result);
+        const refineSourceId = input?.refineCurrentPersona === true
+          ? String(snapshot?.currentPersona?.id || resolved()?.persona?.id || '').trim()
+          : '';
+        appendAssistantTurn(destination.thread, input?.request || '', result, { refineSourceId });
         if (result?.draft) state.drafts = [{ ...result.draft, targetKey: targetKey(destination.target), target: { cardKey: destination.target.cardKey || 'no-card', legacyCardKey: destination.target.legacyCardKey || '', chatId: destination.target.chatId || 'no-chat' } }, ...state.drafts].slice(0, 20);
         await save({ syncGallery: false });
         return result;
@@ -2103,7 +2119,10 @@ import { createSyncClient } from './sync-client.js';
         if (assistantAbortController === controller) assistantAbortController = null;
         const destination = responseDestination(target, thread);
         if (!generationIsCurrent(destination.target, token, destination.thread)) return { ...result, __yantaiStale: true };
-        appendAssistantTurn(destination.thread, input?.request || '', result);
+        const refineSourceId = input?.refineCurrentPersona === true
+          ? String(snapshot?.currentPersona?.id || resolved()?.persona?.id || '').trim()
+          : '';
+        appendAssistantTurn(destination.thread, input?.request || '', result, { refineSourceId });
         if (result?.draft) state.drafts = [{ ...result.draft, targetKey: targetKey(destination.target), target: { cardKey: destination.target.cardKey || 'no-card', legacyCardKey: destination.target.legacyCardKey || '', chatId: destination.target.chatId || 'no-chat' } }, ...state.drafts].slice(0, 20);
         await save({ syncGallery: false });
         return result;
@@ -2158,28 +2177,41 @@ import { createSyncClient } from './sync-client.js';
         if (result?.draft) { state.drafts = [{ ...result.draft, targetKey: targetKey(destination.target), target: { cardKey: destination.target.cardKey || 'no-card', legacyCardKey: destination.target.legacyCardKey || '', chatId: destination.target.chatId || 'no-chat' } }, ...state.drafts.filter(item => item.id !== draftId)].slice(0, 20); await save({ syncGallery: false }); }
         return result;
       },
-      async importAssistantCandidate(candidate = {}, { activate = false } = {}) {
+      async importAssistantCandidate(candidate = {}, { activate = false, bindCard = false, inheritFromId = '' } = {}) {
         const description = String(candidate?.persona || candidate?.description || candidate?.concept || '').trim();
         if (!description) throw new Error('这份候选还没有可导入的完整人设正文。');
         const inferred = ai?.inferCandidateName?.(candidate, 0) || '';
         const rawName = String(candidate?.name || inferred || candidate?.title || '新角色人设').trim().slice(0, 48);
         const rawTitle = String(candidate?.title || '').trim();
         const note = rawTitle && rawTitle !== rawName ? rawTitle : 'Milo 人设方案';
-        const created = await adapter.createPersona?.({ name: rawName, title: note, description });
+        const cleanInheritId = String(inheritFromId || '').trim();
+        const created = await adapter.createPersona?.({ name: rawName, title: note, description, sourceAvatarId: cleanInheritId });
         if (!created?.id) throw new Error('酒馆没有返回新建人设编号，请刷新人设面板后重试。');
         const snap = normalizePersonaSnapshot({ name: created.name || rawName, title: note, description }, Date.now());
         if (snap) {
           state.personaMeta = state.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {};
           const prev = state.personaMeta[created.id] && typeof state.personaMeta[created.id] === 'object' ? state.personaMeta[created.id] : {};
           const { deletedAt: _deletedAt, ...rest } = prev;
-          state.personaMeta[created.id] = { ...rest, snapshot: snap };
+          const inheritedMeta = {};
+          if (cleanInheritId && state.personaMeta[cleanInheritId] && typeof state.personaMeta[cleanInheritId] === 'object') {
+            const srcMeta = state.personaMeta[cleanInheritId];
+            if (srcMeta.groupId) inheritedMeta.groupId = srcMeta.groupId;
+            if (Array.isArray(srcMeta.tags) && srcMeta.tags.length) inheritedMeta.tags = [...srcMeta.tags];
+          }
+          state.personaMeta[created.id] = { ...inheritedMeta, ...rest, snapshot: snap };
         }
         let activated = false;
-        if (activate) {
+        let boundCard = false;
+        if (activate || bindCard) {
           activated = Boolean(await adapter.selectNativePersona?.(created.id));
         }
-        await save({ syncGallery: false });
-        return { id: created.id, name: created.name || rawName, note, activated };
+        if (bindCard) {
+          await actions.setBinding('card', 'bind', created.id);
+          boundCard = true;
+        } else {
+          await save({ syncGallery: false });
+        }
+        return { id: created.id, name: created.name || rawName, note, activated, boundCard };
       },
       async saveCandidate(draftId, candidate) {
         const draft = state.drafts.find(item => item.id === draftId);
