@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalize, extractJsonPreview, salvageTruncatedJson, inferCandidateName } from '../ai.js';
+import { normalize, extractJsonPreview, salvageTruncatedJson, inferCandidateName, generate, tryStMateAuxCompletion } from '../ai.js';
 
 test('assistant normalization keeps common reply field aliases visible', () => {
   const result = normalize({ mode: 'chat', answer: '卡片上下文里仍然可以继续对话。' }, 'chat');
@@ -54,5 +54,93 @@ test('inferCandidateName extracts clean persona name from explicit field or body
   assert.equal(inferCandidateName({ name: '许听澜', title: '跳板过客', persona: '正文' }, 0), '许听澜');
   assert.equal(inferCandidateName({ title: '跳板过客', persona: '【姓名】陆明昭（21岁）\n【身份】港大交换生' }, 0), '陆明昭');
   assert.equal(inferCandidateName({ title: '半山家教兼职生', persona: '一段没有姓名标签的描述' }, 1), '半山家教兼职生');
+});
+
+test('Milo routes through SillyTavern 伴侣 dedicated aux API channel with streaming preview and skips follow_main', async () => {
+  const controlKey = Symbol.for('yantai.control.registry.v1');
+  let auxCalls = 0;
+  let capturedMessages = null;
+  let streamedReplies = [];
+  let fallbackCalls = 0;
+
+  const fakeRootAux = {
+    [controlKey]: {
+      modules: new Map([
+        ['st-mate', {
+          inspectAuxChannel: () => ({
+            available: true,
+            channelType: 'aux',
+            mode: 'station',
+            model: 'gemini-4-hydrogen',
+            badgeLabel: '副通道 · gemini-4-hydrogen',
+          }),
+          requestAuxCompletion: async ({ messages, onProgress }) => {
+            auxCalls += 1;
+            capturedMessages = messages;
+            onProgress?.({ text: '{"mode":"propose","reply":"先给你一版试水' });
+            return {
+              ok: true,
+              cleanText: JSON.stringify({
+                mode: 'propose',
+                reply: '走副通道生成好了。',
+                candidates: [{ id: 'a1', name: '林清晏', title: '副通道人设', persona: '【姓名】林清晏' }],
+              }),
+            };
+          },
+        }],
+      ]),
+    },
+  };
+
+  const result = await generate('propose', { request: '根据开场白和世界书生成' }, {
+    root: fakeRootAux,
+    context: {
+      generateRaw: async () => {
+        fallbackCalls += 1;
+        return '{"mode":"chat","reply":"main"}';
+      },
+    },
+    onStream: preview => {
+      if (preview?.reply) streamedReplies.push(preview.reply);
+    },
+  });
+
+  assert.equal(auxCalls, 1, '配置了独立副通道时应优先调用伴侣 requestAuxCompletion');
+  assert.equal(fallbackCalls, 0, '副通道成功时绝不回退主通道');
+  assert.equal(result.generator, 'st-mate-aux');
+  assert.equal(result.candidates[0].name, '林清晏');
+  assert.equal(capturedMessages?.[0]?.role, 'system');
+  assert.equal(capturedMessages?.[1]?.role, 'user');
+  assert.ok(streamedReplies.some(r => r.includes('先给你一版试水')), '应实时透传流式预览文本');
+
+  // 独立副通道失败时应明确抛错，不得静默退回主 API 造成扣错模型
+  const fakeRootAuxFail = {
+    [controlKey]: {
+      modules: new Map([
+        ['st-mate', {
+          inspectAuxChannel: () => ({ available: true, channelType: 'aux', mode: 'station', model: 'gemini-4-hydrogen' }),
+          requestAuxCompletion: async () => ({ ok: false, message: '副通道测试失败 (HTTP 429)' }),
+        }],
+      ]),
+    },
+  };
+  await assert.rejects(
+    () => tryStMateAuxCompletion({ systemPrompt: 's', userPrompt: 'u', root: fakeRootAuxFail }),
+    /副通道测试失败/,
+  );
+
+  // 未指定独立副站子（follow_main）时应返回 null，放行原有主通道路径
+  const fakeRootMain = {
+    [controlKey]: {
+      modules: new Map([
+        ['st-mate', {
+          inspectAuxChannel: () => ({ available: true, channelType: 'main', mode: 'follow_main', model: 'main-model' }),
+          requestAuxCompletion: async () => { throw new Error('should not be called'); },
+        }],
+      ]),
+    },
+  };
+  const skipped = await tryStMateAuxCompletion({ systemPrompt: 's', userPrompt: 'u', root: fakeRootMain });
+  assert.equal(skipped, null);
 });
 

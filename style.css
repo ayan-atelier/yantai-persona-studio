@@ -403,8 +403,9 @@
    change the visual hierarchy and keep the conversation usable on phones. */
 .ytps-ai-modern { display:block; }
 .ytps-ai-modern .ytps-ai-chat-panel { min-height:0; padding:12px; border-color:transparent; }
-.ytps-ai-modern .ytps-panel-title { min-height:32px; }
+.ytps-ai-modern .ytps-panel-title { min-height:32px; flex-wrap:wrap; }
 .ytps-ai-modern .ytps-panel-title span { margin-left:2px; }
+.ytps-ai-modern .ytps-panel-title .ytps-ai-aux-pill { margin-left:auto; padding:2px 8px; border-radius:999px; border:1px solid var(--ytps-line); background:rgba(128,128,128,.08); color:var(--ytps-text); font-size:10px; line-height:1.45; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ytps-ai-sources { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; margin:8px 0 6px; padding:4px 0; border:0; border-radius:0; background:transparent; }
 .ytps-ai-sources-label { color:var(--ytps-text); font-weight:600; margin-right:2px; }
 .ytps-ai-refine-bar { display:flex; align-items:flex-start; gap:8px; margin:0 0 10px; padding:7px 10px; border:1px dashed var(--ytps-line); border-radius:8px; background:rgba(128,128,128,.06); cursor:pointer; transition:border-color .15s ease, background-color .15s ease; }

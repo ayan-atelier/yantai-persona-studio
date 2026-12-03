@@ -589,6 +589,79 @@ function generationError(error) {
   return error;
 }
 
+const ST_MATE_CONTROL_KEY = Symbol.for('yantai.control.registry.v1');
+
+export function getStMateAuxHandle(root = globalThis) {
+  try {
+    const reg = root?.[ST_MATE_CONTROL_KEY];
+    const handle = reg?.modules instanceof Map ? reg.modules.get('st-mate') : null;
+    return handle && typeof handle.requestAuxCompletion === 'function' ? handle : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+export function inspectStMateAuxChannel(root = globalThis) {
+  const handle = getStMateAuxHandle(root);
+  if (!handle) return null;
+  try {
+    const info = typeof handle.inspectAuxChannel === 'function' ? handle.inspectAuxChannel() : null;
+    if (!info || typeof info !== 'object') return null;
+    const isDedicatedAux = info.channelType === 'aux' || info.mode === 'station';
+    return {
+      ...info,
+      isDedicatedAux,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Route Milo through SillyTavern 伴侣's dedicated Aux API channel when the user
+ * explicitly configured an independent aux station (`channelType === 'aux'`).
+ * Never touches the user's main chat API or silently falls back to main model on error.
+ */
+async function tryStMateAuxCompletion({ systemPrompt, userPrompt, signal, stream = true, onStream, root = globalThis }) {
+  const handle = getStMateAuxHandle(root);
+  if (!handle) return null;
+  const info = inspectStMateAuxChannel(root);
+  if (!info || !info.isDedicatedAux) return null;
+
+  const res = await handle.requestAuxCompletion({
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    temperature: 0.7,
+    maxTokens: 8192,
+    signal: signal || null,
+    timeoutMs: 180000,
+    stream: Boolean(stream),
+    onProgress: progress => {
+      if (typeof onStream === 'function' && typeof progress?.text === 'string' && progress.text) {
+        try { onStream(progress.text); } catch (_) { /* UI callback error should not abort stream */ }
+      }
+    },
+  });
+
+  if (res?.aborted) {
+    const abortErr = new Error('已取消本次人设生成');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  if (!res?.ok) {
+    throw new Error(res?.message || 'SillyTavern 伴侣副 API 通道请求失败，请检查副通道站子与模型配置');
+  }
+
+  return {
+    text: String(res.cleanText || res.rawText || ''),
+    kind: 'st-mate-aux',
+    streamInterrupted: false,
+  };
+}
+
 /**
  * Pure standalone Chat Completion caller via SillyTavern's backend endpoint.
  * Completely bypasses the active main preset, duplicate character cards, and
@@ -738,6 +811,17 @@ async function generate(mode, input = {}, options = {}) {
   const runOnce = async currentInput => {
     const userPrompt = dataPrompt(mode, currentInput, options.history || []);
     if (!hasExplicitMock) {
+      const auxResult = await tryStMateAuxCompletion({
+        systemPrompt: systemBlock,
+        userPrompt,
+        signal: options.signal,
+        stream: options.stream !== false,
+        onStream: emitProgress,
+        root: options.root || globalThis,
+      });
+      if (auxResult !== null) {
+        return { raw: auxResult.text, kind: auxResult.kind, streamInterrupted: auxResult.streamInterrupted };
+      }
       const directResult = await tryDirectChatCompletion({
         systemPrompt: systemBlock,
         userPrompt,
@@ -910,4 +994,4 @@ export function createAiHelper({ report = () => {} } = {}) {
   };
 }
 
-export { ASSISTANT_NAME, SYSTEM_PROMPT, normalize, parseJson, buildSafeContext, memoryText, dataPrompt, generationError };
+export { ASSISTANT_NAME, SYSTEM_PROMPT, normalize, parseJson, buildSafeContext, memoryText, dataPrompt, generationError, generate, tryStMateAuxCompletion };

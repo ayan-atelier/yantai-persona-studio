@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.1.13",
+  "latest": "1.1.14",
   "releases": [
+    {
+      "version": "1.1.14",
+      "branch": "v1.1.14",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "Milo 人设助手正式接入 SillyTavern 伴侣「副 API 通道」：当玩家在 SillyTavern 伴侣 API 工作台指定了独立副通道站子与模型时，Milo 自动通过伴侣副通道发起独立纯净请求并实时流式预览（标题栏轻显当前副通道模型徽章），绝不再误用主对话模型；未配置独立副通道时保持原有主接口直连体验。"
+    },
     {
       "version": "1.1.13",
       "branch": "v1.1.13",
