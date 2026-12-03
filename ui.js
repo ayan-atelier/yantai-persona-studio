@@ -1,5 +1,5 @@
-import { extractJsonPreview, inferCandidateName } from './ai.js';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js';
+import { extractJsonPreview, inferCandidateName } from './ai.js?v=1.1.15';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.1.15';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },

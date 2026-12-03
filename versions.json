@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.1.14",
+  "latest": "1.1.15",
   "releases": [
+    {
+      "version": "1.1.15",
+      "branch": "v1.1.15",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "为全部 ES 子模块（ai.js / ui.js / adapter.js 等）补齐版本号破缓存参数（?v=1.1.15），彻底解决手机浏览器与 WebView 升级后仍命中旧版 ai.js/ui.js 缓存导致 Milo 副通道未立即生效的问题。"
+    },
     {
       "version": "1.1.14",
       "branch": "v1.1.14",

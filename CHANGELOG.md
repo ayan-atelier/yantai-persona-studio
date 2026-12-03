@@ -1,4 +1,9 @@
 # Changelog
+## 1.1.15
+
+- **移动端 ES 子模块自动破缓存**：
+  - 为 `index.js` 与 `ui.js` 引入的 `ai.js`、`ui.js`、`adapter.js` 等全部子模块统一附加版本号查询参数（`?v=1.1.15`），解决手机端浏览器 / WebView 更新插件后仍复用旧版 `ai.js` 缓存导致 Milo 副 API 通道未生效的问题。
+
 ## 1.1.14
 
 - **Milo 人设助手正式接入 SillyTavern 伴侣「副 API 通道」**：
