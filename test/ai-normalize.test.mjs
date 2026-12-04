@@ -10,6 +10,7 @@ import {
   inferCandidateName,
   normalize,
   normalizeCustomTemplates,
+  normalizeVibeChips,
   resolvePersonaTemplate,
   salvageTruncatedJson,
   tryStMateAuxCompletion,
@@ -190,12 +191,22 @@ test('v1.2.0 anti-cliche Milo prompt, built-in & custom persona templates, and v
   assert.ok(promptCustom.includes('松弛不苦情'));
   assert.ok(promptCustom.includes('强强对峙'));
 
-  // 4) 内置「叙事小传」模板注入验证
+  // 4) 内置「叙事小传」模板 + 默认「嬷U」与玩家自定义增删灵感标签注入验证
+  assert.ok(ASSISTANT_VIBE_CHIPS.some(v => v.id === 'mo-user' && v.label === '嬷U'));
+  const customVibes = normalizeVibeChips([
+    { id: 'mo-user', label: '嬷U', hint: '突出令人心动怜爱与被偏爱张力' },
+    { id: 'vibe_gong', label: '恶役千金', hint: '' },
+  ]);
+  assert.equal(customVibes.length, 2);
   const promptProse = dataPrompt('propose', {
     request: '给我两版',
     templateId: 'prose-bio',
+    vibeCatalog: customVibes,
+    vibeTags: ['mo-user', 'vibe_gong'],
   });
   assert.ok(promptProse.includes('叙事小传'));
   assert.ok(promptProse.includes('自然段落'));
+  assert.ok(promptProse.includes('嬷U'));
+  assert.ok(promptProse.includes('恶役千金'));
 });
 

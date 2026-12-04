@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.2",
+  "latest": "1.2.3",
   "releases": [
+    {
+      "version": "1.2.3",
+      "branch": "v1.2.3",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "Milo 快捷灵感标签升级：拉开内容区与灵感标签栏的呼吸间距不再粘连；默认第 3 枚标签替换为更实用的「嬷U」；新增标签自由增删与恢复默认（点右侧铅笔图标即可删掉不喜欢的默认标签、添加自己的专属标签并自动持久保存）。"
+    },
     {
       "version": "1.2.2",
       "branch": "v1.2.2",

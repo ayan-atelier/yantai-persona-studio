@@ -34,9 +34,25 @@ export const BUILTIN_PERSONA_TEMPLATES = Object.freeze([
 export const ASSISTANT_VIBE_CHIPS = Object.freeze([
   { id: 'relaxed', label: '松弛不苦情', hint: '拒绝苦大仇深、穷困债负或过度苦情设定，人物要有自己的松弛感、生活趣味或从容底气。' },
   { id: 'equal-power', label: '强强对峙', hint: 'User 在气场、能力、智谋或筹码上与 char 平起平坐，双方交锋有来有往，不做被动依附者。' },
-  { id: 'contrast', label: '高反差', hint: '塑造强烈而自然的人物反差（如外在体面温和内里锋利偏执，或表面散漫实则心细狠辣）。' },
+  { id: 'mo-user', label: '嬷U', hint: '从“嬷U”审美视角塑造 User：突出令人心动怜爱、自带氛围感与被凝视/偏爱张力的特质（如脆弱又倔强的漂亮感、易勾起对方心软/偏爱/占有欲的神态与情绪反应），同时保持人物鲜活有主见，不做空洞工具人。' },
   { id: 'visual-rich', label: '重外貌细节', hint: '着重细写外貌辨识度：眉眼轮廓、身形比例、声音质感、穿搭细节与标志性小物件。' },
 ]);
+
+export function normalizeVibeChips(raw) {
+  if (!Array.isArray(raw)) return ASSISTANT_VIBE_CHIPS.map(v => ({ ...v }));
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    const label = String(item.label || '').trim().slice(0, 18);
+    const hint = String(item.hint || '').trim().slice(0, 320);
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, label, hint });
+  }
+  return out.slice(0, 24);
+}
 
 export function normalizeCustomTemplates(raw = []) {
   if (!Array.isArray(raw)) return [];
@@ -589,9 +605,10 @@ function dataPrompt(mode, input = {}, history = []) {
   const templateBlock = `\n\n${tplLines.join('\n')}`;
 
   const selectedVibeIds = Array.isArray(input.vibeTags) ? input.vibeTags.map(String) : [];
-  const activeVibes = ASSISTANT_VIBE_CHIPS.filter(v => selectedVibeIds.includes(v.id));
+  const availableVibes = normalizeVibeChips(input.vibeCatalog);
+  const activeVibes = availableVibes.filter(v => selectedVibeIds.includes(v.id));
   const vibeBlock = activeVibes.length
-    ? `\n\n【本轮玩家点选的气质灵感】\n${activeVibes.map(v => `- ${v.label}：${v.hint}`).join('\n')}`
+    ? `\n\n【本轮玩家点选的气质灵感】\n${activeVibes.map(v => (v.hint ? `- ${v.label}：${v.hint}` : `- ${v.label}：请贴合「${v.label}」的气质偏好来构思与落笔`)).join('\n')}`
     : '';
 
   const base = `【Milo · 本轮读本任务】

@@ -863,32 +863,43 @@
 }
 #yt-persona-native-workspace .ytps-ai-vibe-bar {
   display:flex;
+  flex-direction:column;
+  gap:8px;
+  margin-top:12px;
+  margin-bottom:8px;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-row {
+  display:flex;
   align-items:center;
-  gap:6px;
+  gap:7px;
   flex-wrap:wrap;
-  margin-bottom:6px;
 }
 #yt-persona-native-workspace .ytps-ai-vibe-label {
-  font-size:11px;
+  font-size:11.5px;
   color:var(--ytps-em);
   flex:none;
 }
 #yt-persona-native-workspace .ytps-ai-vibe-pills {
   display:flex;
   flex-wrap:wrap;
-  gap:5px;
+  align-items:center;
+  gap:6px;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-empty {
+  font-size:11.5px;
+  color:var(--ytps-em);
 }
 #yt-persona-native-workspace .ytps-ai-vibe-pill {
   appearance:none;
   height:auto !important;
   min-height:24px !important;
-  padding:3px 9px !important;
+  padding:3px 10px !important;
   margin:0;
   border-radius:999px !important;
   border:1px solid var(--ytps-line) !important;
   background:transparent !important;
   color:var(--ytps-em);
-  font-size:11px;
+  font-size:11.5px;
   line-height:1.4;
   cursor:pointer;
   transition:border-color .14s ease, background-color .14s ease, color .14s ease;
@@ -900,6 +911,104 @@
 #yt-persona-native-workspace .ytps-ai-vibe-pill.is-active {
   border-color:var(--ytps-accent) !important;
   background:color-mix(in srgb, var(--ytps-accent) 16%, transparent) !important;
+  color:var(--ytps-accent);
+  font-weight:600;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-edit-btn {
+  appearance:none;
+  height:auto !important;
+  min-height:24px !important;
+  min-width:24px !important;
+  padding:2px 7px !important;
+  margin:0;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border-radius:999px !important;
+  border:1px dashed var(--ytps-line) !important;
+  background:transparent !important;
+  color:var(--ytps-em);
+  font-size:11px;
+  line-height:1.3;
+  cursor:pointer;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-edit-btn:hover,
+#yt-persona-native-workspace .ytps-ai-vibe-edit-btn.is-active {
+  border-style:solid !important;
+  border-color:var(--ytps-accent) !important;
+  color:var(--ytps-accent);
+}
+#yt-persona-native-workspace .ytps-ai-vibe-edit-chip {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:2px 4px 2px 9px;
+  border-radius:999px;
+  border:1px solid var(--ytps-line);
+  background:color-mix(in srgb, var(--ytps-panel) 78%, transparent);
+  color:var(--ytps-text);
+  font-size:11.5px;
+  line-height:1.4;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-del-btn {
+  appearance:none;
+  width:18px !important;
+  min-width:18px !important;
+  height:18px !important;
+  min-height:18px !important;
+  padding:0 !important;
+  margin:0;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border:0 !important;
+  border-radius:999px !important;
+  background:transparent !important;
+  color:var(--ytps-em);
+  font-size:13px;
+  line-height:1;
+  cursor:pointer;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-del-btn:hover {
+  color:#fff;
+  background:#d95f5f !important;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-editor {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:8px 10px;
+  border-radius:8px;
+  border:1px dashed var(--ytps-line);
+  background:color-mix(in srgb, var(--ytps-panel) 65%, transparent);
+}
+#yt-persona-native-workspace .ytps-ai-vibe-ed-inputs {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-input-label {
+  flex:1 1 130px;
+  font-size:12px;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-input-hint {
+  flex:2 1 180px;
+  font-size:12px;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-ed-foot {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+}
+#yt-persona-native-workspace .ytps-ai-vibe-ed-right {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-mini-btn.is-primary {
+  border-color:var(--ytps-accent) !important;
   color:var(--ytps-accent);
   font-weight:600;
 }

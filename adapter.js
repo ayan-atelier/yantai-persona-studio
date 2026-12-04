@@ -2043,6 +2043,17 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
           .slice(0, 30)
       : [],
     assistantTemplatesRemoved: state?.assistantTemplatesRemoved && typeof state.assistantTemplatesRemoved === 'object' ? state.assistantTemplatesRemoved : {},
+    assistantVibeChips: Array.isArray(state?.assistantVibeChips)
+      ? state.assistantVibeChips
+          .filter(v => v && typeof v === 'object' && String(v.id || '').trim() && String(v.label || '').trim())
+          .map(v => ({
+            id: String(v.id).trim(),
+            label: String(v.label).trim().slice(0, 18),
+            hint: String(v.hint || '').trim().slice(0, 320),
+          }))
+          .slice(0, 24)
+      : null,
+    assistantVibeChipsUpdatedAt: Number(state?.assistantVibeChipsUpdatedAt || 0) || 0,
     ui: { tab: 'current', libraryGroup: 'all', libraryTags: [], ...(state?.ui || {}) },
   });
   const nativePersonas = () => listNativePersonas(context(), native);

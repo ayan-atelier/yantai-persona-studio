@@ -1,5 +1,5 @@
-import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, resolvePersonaTemplate } from './ai.js?v=1.2.2';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.2';
+import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.3';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.3';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },
@@ -69,7 +69,7 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibes: [], tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -168,6 +168,9 @@ class App {
       assistantActiveThreadKey: s.assistantActiveThreadKey || data.assistantActiveThreadKey || this.state.assistantActiveThreadKey || '',
       assistantTemplateId: String(s.assistantTemplateId || data.assistantTemplateId || this.state.assistantTemplateId || 'auto').trim() || 'auto',
       assistantTemplates: normalizeCustomTemplates(s.assistantTemplates || data.assistantTemplates || this.state.assistantTemplates || []),
+      assistantVibeChips: Array.isArray(s.assistantVibeChips)
+        ? normalizeVibeChips(s.assistantVibeChips)
+        : (Array.isArray(data.assistantVibeChips) ? normalizeVibeChips(data.assistantVibeChips) : (Array.isArray(this.state.assistantVibeChips) ? this.state.assistantVibeChips : null)),
       current: data.current || s.current || {},
       target: data.target || s.target || {},
     };
@@ -984,11 +987,30 @@ class App {
       + tplDrawerHtml
       + '</div>';
 
-    const vibeBarHtml = '<div class="ytps-ai-vibe-bar"><span class="ytps-ai-vibe-label">灵感</span><div class="ytps-ai-vibe-pills">'
-      + ASSISTANT_VIBE_CHIPS.map(v => (
-        '<button type="button" class="ytps-ai-vibe-pill' + (selectedVibes.includes(v.id) ? ' is-active' : '') + '" data-action="toggle-assistant-vibe" data-vibe-id="' + esc(v.id) + '" title="' + esc(v.hint) + '">' + esc(v.label) + '</button>'
-      )).join('')
-      + '</div></div>';
+    const vibeCatalog = normalizeVibeChips(this.state.assistantVibeChips);
+    const vibeManageOpen = Boolean(this.state.vibeManageOpen);
+    const vibePillsHtml = vibeCatalog.map(v => {
+      if (vibeManageOpen) {
+        return '<span class="ytps-ai-vibe-edit-chip" title="' + esc(v.hint || v.label) + '"><span>' + esc(v.label) + '</span><button type="button" class="ytps-ai-vibe-del-btn" data-action="delete-assistant-vibe" data-vibe-id="' + esc(v.id) + '" title="删除标签「' + esc(v.label) + '」" aria-label="删除">×</button></span>';
+      }
+      return '<button type="button" class="ytps-ai-vibe-pill' + (selectedVibes.includes(v.id) ? ' is-active' : '') + '" data-action="toggle-assistant-vibe" data-vibe-id="' + esc(v.id) + '" title="' + esc(v.hint || ('按「' + v.label + '」方向构思')) + '">' + esc(v.label) + '</button>';
+    }).join('');
+    const vibeAddFormHtml = vibeManageOpen
+      ? '<div class="ytps-ai-vibe-editor">'
+        + '<div class="ytps-ai-vibe-ed-inputs">'
+        + '<input class="ytps-input ytps-ai-vibe-input-label" type="text" data-field="vibeDraftLabel" maxlength="18" placeholder="新标签名（如：公U / 恶役 / 万人迷）" value="' + esc(this.state.vibeDraftLabel || '') + '">'
+        + '<input class="ytps-input ytps-ai-vibe-input-hint" type="text" data-field="vibeDraftHint" maxlength="320" placeholder="说明（选填，留空按标签名理解）" value="' + esc(this.state.vibeDraftHint || '') + '">'
+        + '</div>'
+        + '<div class="ytps-ai-vibe-ed-foot">'
+        + '<button type="button" class="ytps-ai-tpl-mini-btn" data-action="add-assistant-vibe"><i class="fa-solid fa-plus"></i> 添加标签</button>'
+        + '<span class="ytps-ai-vibe-ed-right"><button type="button" class="ytps-ai-tpl-mini-btn" data-action="reset-assistant-vibes">恢复默认</button><button type="button" class="ytps-ai-tpl-mini-btn is-primary" data-action="toggle-vibe-manage">完成</button></span>'
+        + '</div></div>'
+      : '';
+    const vibeBarHtml = '<div class="ytps-ai-vibe-bar' + (vibeManageOpen ? ' is-editing' : '') + '"><div class="ytps-ai-vibe-row"><span class="ytps-ai-vibe-label">灵感</span><div class="ytps-ai-vibe-pills">'
+      + vibePillsHtml
+      + (vibeCatalog.length === 0 ? '<span class="ytps-ai-vibe-empty">暂无标签</span>' : '')
+      + '<button type="button" class="ytps-ai-vibe-edit-btn' + (vibeManageOpen ? ' is-active' : '') + '" data-action="toggle-vibe-manage" title="' + (vibeManageOpen ? '完成编辑灵感标签' : '自定义增删灵感标签') + '">' + (vibeManageOpen ? '完成' : '<i class="fa-solid fa-pen"></i>') + '</button>'
+      + '</div></div>' + vibeAddFormHtml + '</div>';
 
     const promptPlaceholder = refineChecked
       ? '基于「' + (curPersonaName || '当前人设') + '」按当前角色微调：写下想调整的身份或关系（留空直接点发送也会给出两版微调方案）……'
@@ -1474,18 +1496,67 @@ class App {
       this.render();
       return;
     }
+    if (action === 'toggle-vibe-manage') {
+      this.state.vibeManageOpen = !this.state.vibeManageOpen;
+      if (!this.state.vibeManageOpen) {
+        this.state.vibeDraftLabel = '';
+        this.state.vibeDraftHint = '';
+      }
+      this.render();
+      return;
+    }
+    if (action === 'add-assistant-vibe') {
+      const label = String(this.state.vibeDraftLabel || '').trim().slice(0, 18);
+      const hint = String(this.state.vibeDraftHint || '').trim().slice(0, 320);
+      if (!label) {
+        this.options.report?.('请先输入灵感标签名。', 'info');
+        return;
+      }
+      const cur = normalizeVibeChips(this.state.assistantVibeChips);
+      if (cur.some(v => v.label.toLowerCase() === label.toLowerCase())) {
+        this.options.report?.(`已有同名标签「${label}」。`, 'info');
+        return;
+      }
+      const next = [...cur, { id: `vibe_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`, label, hint }].slice(0, 24);
+      this.state.assistantVibeChips = next;
+      this.state.vibeDraftLabel = '';
+      this.state.vibeDraftHint = '';
+      this.render();
+      this.call('saveAssistantVibeChips', next).catch(() => {});
+      return;
+    }
+    if (action === 'delete-assistant-vibe') {
+      const delId = String(el.dataset.vibeId || '').trim();
+      if (!delId) return;
+      const cur = normalizeVibeChips(this.state.assistantVibeChips);
+      const next = cur.filter(v => v.id !== delId);
+      this.state.assistantVibeChips = next;
+      this.state.assistantVibes = (Array.isArray(this.state.assistantVibes) ? this.state.assistantVibes : []).filter(id => id !== delId);
+      this.render();
+      this.call('saveAssistantVibeChips', next).catch(() => {});
+      return;
+    }
+    if (action === 'reset-assistant-vibes') {
+      this.state.assistantVibeChips = null;
+      this.state.assistantVibes = [];
+      this.render();
+      this.call('saveAssistantVibeChips', null).catch(() => {});
+      this.options.report?.('已恢复默认灵感标签。', 'info');
+      return;
+    }
     if (action === 'new-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.aiPrompt = ''; this.state.suggestions = []; const thread = await this.call('newAssistantThread'); if (thread?.activeThreadKey) this.state.assistantActiveThreadKey = thread.activeThreadKey; this.state.aiSessionFresh = false; this.render(); return; }
     if (action === 'clear-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.suggestions = []; this.state.aiPrompt = ''; await this.call('clearAssistantThread'); this.state.aiSessionFresh = false; this.render(); return; }
     if (action === 'assistant-send') {
       const refineCurrentPersona = Boolean(this.state.refineCurrentPersona === true && (this.state.current?.persona?.id || this.state.current?.persona?.name));
-      const vibeTags = Array.isArray(this.state.assistantVibes) ? [...this.state.assistantVibes] : [];
+      const vibeCatalog = normalizeVibeChips(this.state.assistantVibeChips);
+      const vibeTags = (Array.isArray(this.state.assistantVibes) ? this.state.assistantVibes : []).filter(id => vibeCatalog.some(v => v.id === id));
       const templateId = String(this.state.assistantTemplateId || 'auto').trim() || 'auto';
       let request = String(this.state.aiPrompt || '').trim();
       if (!request && refineCurrentPersona) {
         const curName = String(this.state.current?.persona?.name || '当前人设').trim();
         request = `请保留「${curName}」的名字与核心性格底色，结合当前角色卡背景给出两版轻度适配微调方案。`;
       } else if (!request && vibeTags.length > 0) {
-        const vibeLabels = ASSISTANT_VIBE_CHIPS.filter(v => vibeTags.includes(v.id)).map(v => v.label);
+        const vibeLabels = vibeCatalog.filter(v => vibeTags.includes(v.id)).map(v => v.label);
         request = `结合当前角色卡世界观，帮我按「${vibeLabels.join('、')}」的方向构思两版风格鲜明、差异明显的 User 人设。`;
       }
       if (!request) { this.options.report?.('先写下你想和 Milo 讨论的内容，或点选上方灵感标签再发送。', 'info'); return; }
