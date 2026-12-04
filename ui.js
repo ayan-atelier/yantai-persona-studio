@@ -1,5 +1,5 @@
-import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, resolvePersonaTemplate } from './ai.js?v=1.2.1';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.1';
+import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, resolvePersonaTemplate } from './ai.js?v=1.2.2';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.2';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },
@@ -69,7 +69,7 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibes: [], tplPanelOpen: false, tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibes: [], tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -911,33 +911,46 @@ class App {
     const selectedVibes = Array.isArray(this.state.assistantVibes) ? this.state.assistantVibes : [];
     const tplPanelOpen = Boolean(this.state.tplPanelOpen);
     const tplEditorOpen = Boolean(tplPanelOpen && this.state.tplEditorOpen);
+    const allTplItems = [
+      ...BUILTIN_PERSONA_TEMPLATES.map(t => ({ ...t, isCustom: false })),
+      ...customTpls.map(t => ({ ...t, isCustom: true })),
+    ];
+    const helpTarget = this.state.tplHelpId ? allTplItems.find(t => t.id === this.state.tplHelpId) || null : null;
 
     let tplDrawerHtml = '';
     if (tplPanelOpen) {
-      const builtinCardsHtml = BUILTIN_PERSONA_TEMPLATES.map(tpl => {
+      const gridCardsHtml = allTplItems.map(tpl => {
         const isOn = activeTpl.id === tpl.id;
-        return '<button type="button" class="ytps-ai-tpl-option' + (isOn ? ' is-active' : '') + '" data-action="select-assistant-template" data-tpl-id="' + esc(tpl.id) + '">'
-          + '<span class="ytps-ai-tpl-opt-head"><span class="ytps-ai-tpl-dot"></span><b>' + esc(tpl.name) + '</b>' + (tpl.id === 'auto' ? '<span class="ytps-ai-tpl-tag">默认</span>' : '') + '</span>'
-          + '<small class="ytps-ai-tpl-opt-desc">' + esc(tpl.shortDesc) + '</small>'
-          + '</button>';
+        const isHelpOn = helpTarget?.id === tpl.id;
+        return '<div class="ytps-ai-tpl-cell' + (isOn ? ' is-active' : '') + '">'
+          + '<button type="button" class="ytps-ai-tpl-pick" data-action="select-assistant-template" data-tpl-id="' + esc(tpl.id) + '">'
+          + '<span class="ytps-ai-tpl-dot"></span>'
+          + '<span class="ytps-ai-tpl-name">' + esc(tpl.name) + '</span>'
+          + (tpl.isCustom ? '<span class="ytps-ai-tpl-tag is-custom">自建</span>' : '')
+          + '</button>'
+          + '<button type="button" class="ytps-ai-tpl-help-btn' + (isHelpOn ? ' is-active' : '') + '" data-action="toggle-tpl-help" data-tpl-id="' + esc(tpl.id) + '" title="查看「' + esc(tpl.name) + '」说明" aria-label="查看说明">?</button>'
+          + '</div>';
       }).join('');
 
-      const customCardsHtml = customTpls.map(tpl => {
-        const isOn = activeTpl.id === tpl.id;
-        const delConfirm = this.state.confirmDeleteTplId === tpl.id;
-        const desc = tpl.guide || short(tpl.skeleton.replace(/\s+/g, ' '), 44) || '自定义人设骨架';
-        return '<div class="ytps-ai-tpl-option-wrap' + (isOn ? ' is-active' : '') + '">'
-          + '<button type="button" class="ytps-ai-tpl-option is-custom' + (isOn ? ' is-active' : '') + '" data-action="select-assistant-template" data-tpl-id="' + esc(tpl.id) + '">'
-          + '<span class="ytps-ai-tpl-opt-head"><span class="ytps-ai-tpl-dot"></span><b>' + esc(tpl.name) + '</b><span class="ytps-ai-tpl-tag is-custom">自定义</span></span>'
-          + '<small class="ytps-ai-tpl-opt-desc">' + esc(desc) + '</small>'
-          + '</button>'
-          + '<div class="ytps-ai-tpl-custom-ops">'
-          + '<button type="button" class="ytps-ai-tpl-mini-btn" data-action="open-tpl-editor" data-tpl-id="' + esc(tpl.id) + '">编辑</button>'
-          + (delConfirm
-            ? '<button type="button" class="ytps-ai-tpl-mini-btn is-danger" data-action="delete-tpl-confirm" data-tpl-id="' + esc(tpl.id) + '">确认删?</button><button type="button" class="ytps-ai-tpl-mini-btn" data-action="delete-tpl-cancel">取消</button>'
-            : '<button type="button" class="ytps-ai-tpl-mini-btn is-danger" data-action="delete-tpl-ask" data-tpl-id="' + esc(tpl.id) + '">删除</button>')
-          + '</div></div>';
-      }).join('');
+      let helpBoxHtml = '';
+      if (helpTarget) {
+        const descText = helpTarget.isCustom
+          ? (helpTarget.guide || short(String(helpTarget.skeleton || '').replace(/\s+/g, ' '), 80) || '你的自定义人设模板')
+          : (helpTarget.shortDesc || '');
+        const delConfirm = this.state.confirmDeleteTplId === helpTarget.id;
+        const customOpsHtml = helpTarget.isCustom
+          ? '<div class="ytps-ai-tpl-help-ops">'
+            + '<button type="button" class="ytps-ai-tpl-mini-btn" data-action="open-tpl-editor" data-tpl-id="' + esc(helpTarget.id) + '">编辑</button>'
+            + (delConfirm
+              ? '<button type="button" class="ytps-ai-tpl-mini-btn is-danger" data-action="delete-tpl-confirm" data-tpl-id="' + esc(helpTarget.id) + '">确认删?</button><button type="button" class="ytps-ai-tpl-mini-btn" data-action="delete-tpl-cancel">取消</button>'
+              : '<button type="button" class="ytps-ai-tpl-mini-btn is-danger" data-action="delete-tpl-ask" data-tpl-id="' + esc(helpTarget.id) + '">删除</button>')
+            + '</div>'
+          : '';
+        helpBoxHtml = '<div class="ytps-ai-tpl-help-box">'
+          + '<div class="ytps-ai-tpl-help-copy"><b>' + esc(helpTarget.name) + '</b><span>' + esc(descText) + '</span></div>'
+          + customOpsHtml
+          + '</div>';
+      }
 
       let tplEditorHtml = '';
       if (tplEditorOpen) {
@@ -954,10 +967,10 @@ class App {
       }
 
       tplDrawerHtml = '<div class="ytps-ai-tpl-drawer">'
-        + '<div class="ytps-ai-tpl-list">' + builtinCardsHtml + customCardsHtml + '</div>'
+        + '<div class="ytps-ai-tpl-grid">' + gridCardsHtml + '</div>'
+        + helpBoxHtml
         + '<div class="ytps-ai-tpl-drawer-foot">'
         + '<button type="button" class="ytps-ai-tpl-add-btn' + (tplEditorOpen ? ' is-active' : '') + '" data-action="open-tpl-editor" data-tpl-id=""><i class="fa-solid fa-' + (tplEditorOpen ? 'minus' : 'plus') + '"></i> ' + (tplEditorOpen ? '收起新建表单' : '新建自定义模板') + '</button>'
-        + '<button type="button" class="ytps-ai-tpl-mini-btn" data-action="toggle-tpl-panel">收起面板 ▴</button>'
         + '</div>'
         + tplEditorHtml
         + '</div>';
@@ -1350,6 +1363,7 @@ class App {
       const nextOpen = !this.state.tplPanelOpen;
       this.state.tplPanelOpen = nextOpen;
       if (!nextOpen) {
+        this.state.tplHelpId = '';
         this.state.tplEditorOpen = false;
         this.state.tplEditorDraft = null;
         this.state.confirmDeleteTplId = '';
@@ -1357,10 +1371,18 @@ class App {
       this.render();
       return;
     }
+    if (action === 'toggle-tpl-help') {
+      const tid = String(el.dataset.tplId || '').trim();
+      this.state.tplHelpId = this.state.tplHelpId === tid ? '' : tid;
+      this.state.confirmDeleteTplId = '';
+      this.render();
+      return;
+    }
     if (action === 'select-assistant-template') {
       const tplId = String(el.dataset.tplId || 'auto').trim() || 'auto';
       this.state.assistantTemplateId = tplId;
       this.state.tplPanelOpen = false;
+      this.state.tplHelpId = '';
       this.state.tplEditorOpen = false;
       this.state.tplEditorDraft = null;
       this.state.confirmDeleteTplId = '';

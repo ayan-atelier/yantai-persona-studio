@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.1",
+  "latest": "1.2.2",
   "releases": [
+    {
+      "version": "1.2.2",
+      "branch": "v1.2.2",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "Milo 输出模板改为紧凑两列小卡片布局（一行两个），每枚模板右侧自带小问号「?」按需展开白话解释（自建模板的编辑/删除也干净收在问号说明条内），同时强锁按钮高度 height: auto 彻底解决《观月札记》等主题压扁多行按钮导致文字溢出的问题。"
+    },
     {
       "version": "1.2.1",
       "branch": "v1.2.1",
