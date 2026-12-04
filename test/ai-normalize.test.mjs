@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalize, extractJsonPreview, salvageTruncatedJson, inferCandidateName, generate, tryStMateAuxCompletion } from '../ai.js';
+import {
+  ASSISTANT_VIBE_CHIPS,
+  BUILTIN_PERSONA_TEMPLATES,
+  SYSTEM_PROMPT,
+  dataPrompt,
+  extractJsonPreview,
+  generate,
+  inferCandidateName,
+  normalize,
+  normalizeCustomTemplates,
+  resolvePersonaTemplate,
+  salvageTruncatedJson,
+  tryStMateAuxCompletion,
+} from '../ai.js';
 
 test('assistant normalization keeps common reply field aliases visible', () => {
   const result = normalize({ mode: 'chat', answer: '卡片上下文里仍然可以继续对话。' }, 'chat');
@@ -142,5 +155,46 @@ test('Milo routes through SillyTavern 伴侣 dedicated aux API channel with stre
   };
   const skipped = await tryStMateAuxCompletion({ systemPrompt: 's', userPrompt: 'u', root: fakeRootMain });
   assert.equal(skipped, null);
+});
+
+test('v1.2.0 anti-cliche Milo prompt, built-in & custom persona templates, and vibe tags', () => {
+  // 1) 去八股检验：不再硬编码旧五段公文栏位和奖学金/兼职生计模子
+  assert.equal(SYSTEM_PROMPT.includes('【生计与日常】'), false, 'SYSTEM_PROMPT 不得再强绑旧五段式标题');
+  assert.equal(SYSTEM_PROMPT.includes('保住奖学金'), false, 'SYSTEM_PROMPT 不得再强绑现实苦情生计举例');
+  assert.ok(SYSTEM_PROMPT.includes('反八股准则'));
+
+  // 2) 内置模板齐全且自定义模板归一化安全
+  assert.equal(BUILTIN_PERSONA_TEMPLATES.length, 6);
+  assert.equal(ASSISTANT_VIBE_CHIPS.length, 6);
+  const customList = normalizeCustomTemplates([
+    { id: 'tpl_gufeng', name: '我的古风卡', guide: '克制雅致，不写苦情穷书生', skeleton: '【字号】\n【眉眼身姿】\n【性情】' },
+    { id: '', name: '无效缺ID', skeleton: 'x' },
+    { id: 'tpl_empty', name: '无效空内容', skeleton: '', guide: '' },
+  ]);
+  assert.equal(customList.length, 1);
+  assert.equal(resolvePersonaTemplate('tpl_gufeng', customList).isCustom, true);
+  assert.equal(resolvePersonaTemplate('yaml-structured', customList).id, 'yaml-structured');
+  assert.equal(resolvePersonaTemplate('non-existent', customList).id, 'auto');
+
+  // 3) dataPrompt 精准注入自定义模板骨架、写法偏好与多选灵感标签
+  const promptCustom = dataPrompt('propose', {
+    request: '来个松弛一点的对手戏人设',
+    templateId: 'tpl_gufeng',
+    customTemplates: customList,
+    vibeTags: ['relaxed', 'equal-power'],
+  });
+  assert.ok(promptCustom.includes('我的古风卡（玩家自定义）'));
+  assert.ok(promptCustom.includes('克制雅致，不写苦情穷书生'));
+  assert.ok(promptCustom.includes('【眉眼身姿】'));
+  assert.ok(promptCustom.includes('松弛不苦情'));
+  assert.ok(promptCustom.includes('强强势均力敌'));
+
+  // 4) 内置 YAML 模板注入验证
+  const promptYaml = dataPrompt('propose', {
+    request: '给我两版',
+    templateId: 'yaml-structured',
+  });
+  assert.ok(promptYaml.includes('结构化 YAML'));
+  assert.ok(promptYaml.includes('speech_style:'));
 });
 

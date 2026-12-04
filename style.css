@@ -574,3 +574,191 @@
   .ytps-preview-portrait { width:64px; min-width:64px; height:86px; }
   .ytps-preview-desc { font-size:14px; }
 }
+
+/* v1.2.0 Milo 输出模板切换条、自定义模板工坊与快捷灵感胶囊 */
+.ytps-ai-tpl-bar {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:8px 10px;
+  margin-bottom:8px;
+  border:1px solid var(--ytps-line);
+  border-radius:var(--ytps-radius);
+  background:color-mix(in srgb, var(--ytps-panel) 72%, transparent);
+}
+.ytps-ai-tpl-row {
+  display:flex;
+  align-items:flex-start;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.ytps-ai-tpl-pills {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+  flex:1 1 220px;
+}
+.ytps-ai-tpl-pill {
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:3px 9px;
+  border-radius:999px;
+  border:1px solid var(--ytps-line);
+  background:transparent;
+  color:var(--ytps-text);
+  font-size:11.5px;
+  line-height:1.45;
+  cursor:pointer;
+  transition:border-color .14s ease, background-color .14s ease, color .14s ease;
+}
+.ytps-ai-tpl-pill:hover {
+  border-color:color-mix(in srgb, var(--ytps-accent) 60%, var(--ytps-line));
+}
+.ytps-ai-tpl-pill.is-active {
+  border-color:var(--ytps-accent);
+  background:color-mix(in srgb, var(--ytps-accent) 16%, transparent);
+  color:var(--ytps-accent);
+  font-weight:600;
+}
+.ytps-ai-tpl-pill.is-custom i { font-size:10px; opacity:.85; }
+.ytps-ai-tpl-pill.is-add {
+  border-style:dashed;
+  color:var(--ytps-em);
+}
+.ytps-ai-tpl-pill.is-add:hover,
+.ytps-ai-tpl-pill.is-add.is-active {
+  border-style:solid;
+  color:var(--ytps-accent);
+}
+.ytps-ai-tpl-desc-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.ytps-ai-tpl-desc {
+  font-size:11.5px;
+  line-height:1.45;
+  color:var(--ytps-em);
+}
+.ytps-ai-tpl-custom-ops {
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  flex:none;
+}
+.ytps-ai-tpl-link {
+  appearance:none;
+  border:0;
+  background:transparent;
+  padding:0;
+  font-size:11.5px;
+  color:var(--ytps-accent);
+  cursor:pointer;
+}
+.ytps-ai-tpl-link:hover { text-decoration:underline; }
+.ytps-ai-tpl-link.is-danger { color:#d95f5f; }
+.ytps-ai-tpl-editor {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  margin-top:4px;
+  padding-top:8px;
+  border-top:1px dashed var(--ytps-line);
+}
+.ytps-ai-tpl-ed-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:12.5px;
+  color:var(--ytps-text);
+}
+.ytps-ai-tpl-ed-field {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+.ytps-ai-tpl-ed-field label {
+  font-size:11.5px;
+  color:var(--ytps-em);
+}
+.ytps-ai-tpl-ed-label-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.ytps-ai-tpl-seeds {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+}
+.ytps-ai-tpl-seed-btn {
+  appearance:none;
+  padding:2px 7px;
+  border-radius:6px;
+  border:1px solid var(--ytps-line);
+  background:transparent;
+  color:var(--ytps-em);
+  font-size:11px;
+  cursor:pointer;
+}
+.ytps-ai-tpl-seed-btn:hover {
+  border-color:var(--ytps-accent);
+  color:var(--ytps-accent);
+}
+.ytps-ai-tpl-skeleton {
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:12px;
+  line-height:1.55;
+}
+.ytps-ai-tpl-ed-foot {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+}
+.ytps-ai-vibe-bar {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  margin-bottom:6px;
+}
+.ytps-ai-vibe-label {
+  font-size:11px;
+  color:var(--ytps-em);
+  flex:none;
+}
+.ytps-ai-vibe-pills {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+}
+.ytps-ai-vibe-pill {
+  appearance:none;
+  padding:2px 8px;
+  border-radius:999px;
+  border:1px solid var(--ytps-line);
+  background:transparent;
+  color:var(--ytps-em);
+  font-size:11px;
+  line-height:1.45;
+  cursor:pointer;
+  transition:border-color .14s ease, background-color .14s ease, color .14s ease;
+}
+.ytps-ai-vibe-pill:hover {
+  border-color:color-mix(in srgb, var(--ytps-accent) 55%, var(--ytps-line));
+  color:var(--ytps-text);
+}
+.ytps-ai-vibe-pill.is-active {
+  border-color:var(--ytps-accent);
+  background:color-mix(in srgb, var(--ytps-accent) 16%, transparent);
+  color:var(--ytps-accent);
+  font-weight:600;
+}

@@ -2019,7 +2019,32 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
   };
   const loadExtensionState = async (fallback = {}) => ({ ...fallback, ...getExtensionSettings(context(), namespace) });
   const saveExtensionState = async state => saveExtensionSettings(state, context(), namespace);
-  const normalizeState = state => ({ ...state, version: Math.max(Number(state?.version || 0), 3), personaMeta: state?.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {}, personaGroups: Array.isArray(state?.personaGroups) ? state.personaGroups.filter(group => group && typeof group === 'object' && String(group.id || '').trim() && String(group.name || '').trim()).map(group => ({ id: String(group.id), name: String(group.name).trim().slice(0, 40), createdAt: Number(group.createdAt || 0) || Date.now() })) : [], personaTags: normalizePersonaTagCatalog(state?.personaTags), drafts: Array.isArray(state?.drafts) ? state.drafts : [], gallery: Array.isArray(state?.gallery) ? state.gallery : [], assistantThreads: state?.assistantThreads && typeof state.assistantThreads === 'object' ? state.assistantThreads : {}, assistantActiveThreadKey: String(state?.assistantActiveThreadKey || ''), ui: { tab: 'current', libraryGroup: 'all', libraryTags: [], ...(state?.ui || {}) } });
+  const normalizeState = state => ({
+    ...state,
+    version: Math.max(Number(state?.version || 0), 3),
+    personaMeta: state?.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {},
+    personaGroups: Array.isArray(state?.personaGroups) ? state.personaGroups.filter(group => group && typeof group === 'object' && String(group.id || '').trim() && String(group.name || '').trim()).map(group => ({ id: String(group.id), name: String(group.name).trim().slice(0, 40), createdAt: Number(group.createdAt || 0) || Date.now() })) : [],
+    personaTags: normalizePersonaTagCatalog(state?.personaTags),
+    drafts: Array.isArray(state?.drafts) ? state.drafts : [],
+    gallery: Array.isArray(state?.gallery) ? state.gallery : [],
+    assistantThreads: state?.assistantThreads && typeof state.assistantThreads === 'object' ? state.assistantThreads : {},
+    assistantActiveThreadKey: String(state?.assistantActiveThreadKey || ''),
+    assistantTemplateId: String(state?.assistantTemplateId || 'auto').trim() || 'auto',
+    assistantTemplates: Array.isArray(state?.assistantTemplates)
+      ? state.assistantTemplates
+          .filter(t => t && typeof t === 'object' && String(t.id || '').trim() && String(t.name || '').trim() && (String(t.skeleton || '').trim() || String(t.guide || '').trim()))
+          .map(t => ({
+            id: String(t.id).trim(),
+            name: String(t.name).trim().slice(0, 32),
+            skeleton: String(t.skeleton || '').trim().slice(0, 2600),
+            guide: String(t.guide || '').trim().slice(0, 600),
+            updatedAt: Number(t.updatedAt || 0) || Date.now(),
+          }))
+          .slice(0, 30)
+      : [],
+    assistantTemplatesRemoved: state?.assistantTemplatesRemoved && typeof state.assistantTemplatesRemoved === 'object' ? state.assistantTemplatesRemoved : {},
+    ui: { tab: 'current', libraryGroup: 'all', libraryTags: [], ...(state?.ui || {}) },
+  });
   const nativePersonas = () => listNativePersonas(context(), native);
   const resolvePersona = ({ state, target: passedTarget } = {}) => { const ctx = context(); const nativeBindings = readPersonaBindings(ctx, namespace); const binding = resolveBinding({ ...nativeBindings, session: state?.sessionOverride ?? nativeBindings.session }, ctx); const all = listNativePersonas(ctx, native); const persona = all.find(item => String(item.id) === String(binding.personaId)) || (binding.scope === 'none' ? readNativePersona(ctx, native) : null); return { ...binding, persona, target: passedTarget || { cardKey: getCardFingerprint(ctx), chatKey: getChatId(ctx) || 'current-chat' }, all }; };
   const writeBinding = async ({ scope, mode, personaId = null }) => setNativeBinding(scope, mode === 'none' ? null : personaId, context(), await nativeApi());

@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.1.15';
-import { openVersionDialog } from './version-ui.js?v=1.1.15';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.1.15';
-import { createStorage } from './storage.js?v=1.1.15';
-import * as uiModule from './ui.js?v=1.1.15';
-import { createAiHelper } from './ai.js?v=1.1.15';
-import { createSyncClient } from './sync-client.js?v=1.1.15';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.0';
+import { openVersionDialog } from './version-ui.js?v=1.2.0';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.0';
+import { createStorage } from './storage.js?v=1.2.0';
+import * as uiModule from './ui.js?v=1.2.0';
+import { createAiHelper, normalizeCustomTemplates } from './ai.js?v=1.2.0';
+import { createSyncClient } from './sync-client.js?v=1.2.0';
 
 (async () => {
   'use strict';
@@ -352,7 +352,7 @@ import { createSyncClient } from './sync-client.js?v=1.1.15';
     // Persona folders belong to the extension organiser rather than the
     // native persona store.  A missing groupId deliberately means “未分类”,
     // so older settings remain compatible without a migration pass.
-    return { version: 3, enabled: true, personaMeta: {}, personaGroups: [], personaTags: [], gallery: [], galleryRemoved: {}, starterGallerySeeded: false, assistantThreads: {}, assistantGlobalClearedAt: 0, assistantActiveThreadKey: '', ui: { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] } };
+    return { version: 3, enabled: true, personaMeta: {}, personaGroups: [], personaTags: [], gallery: [], galleryRemoved: {}, starterGallerySeeded: false, assistantThreads: {}, assistantGlobalClearedAt: 0, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantTemplatesRemoved: {}, ui: { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] } };
   }
 
   function sharedState(source = state) {
@@ -563,6 +563,18 @@ import { createSyncClient } from './sync-client.js?v=1.1.15';
       };
     }
     result.assistantThreads = threads;
+    const tplRemoved = { ...(local.assistantTemplatesRemoved || {}), ...(remote.assistantTemplatesRemoved || {}) };
+    for (const src of [local.assistantTemplatesRemoved, remote.assistantTemplatesRemoved]) {
+      for (const [tid, at] of Object.entries(src || {})) tplRemoved[tid] = Math.max(Number(tplRemoved[tid] || 0), Number(at || 0));
+    }
+    const mergedTpls = new Map();
+    for (const tpl of [...normalizeCustomTemplates(local.assistantTemplates), ...normalizeCustomTemplates(remote.assistantTemplates)]) {
+      const prev = mergedTpls.get(tpl.id);
+      if (!prev || Number(tpl.updatedAt || 0) >= Number(prev.updatedAt || 0)) mergedTpls.set(tpl.id, tpl);
+    }
+    result.assistantTemplates = [...mergedTpls.values()].filter(tpl => Number(tplRemoved[tpl.id] || 0) < Number(tpl.updatedAt || 0)).slice(0, 30);
+    result.assistantTemplatesRemoved = tplRemoved;
+    result.assistantTemplateId = String(local.assistantTemplateId || remote.assistantTemplateId || 'auto').trim() || 'auto';
     const drafts = new Map();
     for (const draft of [...(remote.drafts || []), ...(local.drafts || [])]) if (draft?.id && !drafts.has(String(draft.id))) drafts.set(String(draft.id), draft);
     result.drafts = [...drafts.values()].slice(0, 20);
@@ -2091,7 +2103,13 @@ import { createSyncClient } from './sync-client.js?v=1.1.15';
         const snapshot = await adapter.contextSnapshot({ includeWorld: input?.includeWorld === true });
         const source = assistantContext(input, snapshot);
         const thread = activeAssistantThread(target);
-        const result = await ai.generateDirections({ input, target, state, context: source, history: thread.turns, thread, mode: 'propose', onStream: input?.onStream, signal: controller.signal });
+        const aiInput = {
+          ...input,
+          templateId: String(input?.templateId || state?.assistantTemplateId || 'auto').trim() || 'auto',
+          customTemplates: normalizeCustomTemplates(state?.assistantTemplates),
+          vibeTags: Array.isArray(input?.vibeTags) ? input.vibeTags : [],
+        };
+        const result = await ai.generateDirections({ input: aiInput, target, state, context: source, history: thread.turns, thread, mode: 'propose', onStream: input?.onStream, signal: controller.signal });
         if (assistantAbortController === controller) assistantAbortController = null;
         const destination = responseDestination(target, thread);
         if (!generationIsCurrent(destination.target, token, destination.thread)) return { ...result, __yantaiStale: true };
@@ -2115,7 +2133,13 @@ import { createSyncClient } from './sync-client.js?v=1.1.15';
         const fn = ai.continueChat || ai.chat || ai.generateChat;
         if (typeof fn !== 'function') throw new Error('当前版本尚未加载小助手对话接口，请刷新酒馆后重试。');
         const requestedMode = input?.mode || 'auto';
-        const result = await fn({ input, target, state, context: source, history: thread.turns, thread, mode: requestedMode, onStream: input?.onStream, signal: controller.signal });
+        const aiInput = {
+          ...input,
+          templateId: String(input?.templateId || state?.assistantTemplateId || 'auto').trim() || 'auto',
+          customTemplates: normalizeCustomTemplates(state?.assistantTemplates),
+          vibeTags: Array.isArray(input?.vibeTags) ? input.vibeTags : [],
+        };
+        const result = await fn({ input: aiInput, target, state, context: source, history: thread.turns, thread, mode: requestedMode, onStream: input?.onStream, signal: controller.signal });
         if (assistantAbortController === controller) assistantAbortController = null;
         const destination = responseDestination(target, thread);
         if (!generationIsCurrent(destination.target, token, destination.thread)) return { ...result, __yantaiStale: true };
@@ -2126,6 +2150,47 @@ import { createSyncClient } from './sync-client.js?v=1.1.15';
         if (result?.draft) state.drafts = [{ ...result.draft, targetKey: targetKey(destination.target), target: { cardKey: destination.target.cardKey || 'no-card', legacyCardKey: destination.target.legacyCardKey || '', chatId: destination.target.chatId || 'no-chat' } }, ...state.drafts].slice(0, 20);
         await save({ syncGallery: false });
         return result;
+      },
+      async setAssistantTemplate(templateId = 'auto') {
+        const cleanId = String(templateId || 'auto').trim() || 'auto';
+        state.assistantTemplateId = cleanId;
+        await save({ syncGallery: false });
+        return cleanId;
+      },
+      async saveAssistantTemplate(draft = {}) {
+        const name = String(draft?.name || '').trim().slice(0, 32);
+        const skeleton = String(draft?.skeleton || '').trim().slice(0, 2600);
+        const guide = String(draft?.guide || '').trim().slice(0, 600);
+        if (!name) throw new Error('请先给自定义模板起一个名字。');
+        if (!skeleton && !guide) throw new Error('请至少填写模板骨架或风格偏好说明。');
+        const existing = normalizeCustomTemplates(state?.assistantTemplates);
+        const id = String(draft?.id || '').trim() || `tpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const entry = { id, name, skeleton, guide, updatedAt: Date.now() };
+        const idx = existing.findIndex(item => item.id === id);
+        if (idx >= 0) existing[idx] = entry;
+        else existing.push(entry);
+        state.assistantTemplates = existing.slice(0, 30);
+        if (state.assistantTemplatesRemoved && typeof state.assistantTemplatesRemoved === 'object') {
+          delete state.assistantTemplatesRemoved[id];
+        }
+        state.assistantTemplateId = id;
+        await save({ syncGallery: false });
+        return entry;
+      },
+      async deleteAssistantTemplate(templateId = '') {
+        const cleanId = String(templateId || '').trim();
+        if (!cleanId) return false;
+        const existing = normalizeCustomTemplates(state?.assistantTemplates);
+        state.assistantTemplates = existing.filter(item => item.id !== cleanId);
+        state.assistantTemplatesRemoved = {
+          ...(state.assistantTemplatesRemoved && typeof state.assistantTemplatesRemoved === 'object' ? state.assistantTemplatesRemoved : {}),
+          [cleanId]: Date.now(),
+        };
+        if (state.assistantTemplateId === cleanId) {
+          state.assistantTemplateId = 'auto';
+        }
+        await save({ syncGallery: false });
+        return true;
       },
       async cancelAssistantGeneration() {
         assistantGenerationToken += 1;
