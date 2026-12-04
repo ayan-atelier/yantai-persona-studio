@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.3",
+  "latest": "1.2.4",
   "releases": [
+    {
+      "version": "1.2.4",
+      "branch": "v1.2.4",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "Milo 输入栏底行精简清爽：移除手机端冗余的「Ctrl/⌘ + Enter 发送」文字提示（桌面端快捷键仍照常生效），并将功能重叠的「新开一段」与「清空记录」合并为单一「清空记录」按钮，整行只留左「清空记录」右「发送」。"
+    },
     {
       "version": "1.2.3",
       "branch": "v1.2.3",

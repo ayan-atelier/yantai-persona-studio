@@ -423,10 +423,8 @@
 .ytps-ai-user { align-self:flex-end; border-top-right-radius:4px; color:var(--ytps-text); background:color-mix(in srgb, var(--ytps-accent) 14%, var(--ytps-bg)); }
 .ytps-ai-user b { text-align:right; }
 .ytps-ai-assistant { align-self:flex-start; border-top-left-radius:4px; color:var(--ytps-text); background:color-mix(in srgb, var(--ytps-panel) 92%, transparent); }
-.ytps-ai-compose-row { display:flex; align-items:center; gap:5px; margin-top:6px; flex-wrap:wrap; }
-.ytps-ai-compose-row small { flex:1; color:var(--ytps-muted); font-size:10px; }
-.ytps-ai-quick-actions { display:flex; align-items:center; gap:2px; margin-left:auto; }
-.ytps-ai-quick-actions .ytps-quiet { min-height:28px; padding:3px 6px; }
+.ytps-ai-compose-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; flex-wrap:wrap; }
+.ytps-ai-compose-row .ytps-quiet { min-height:28px; padding:4px 8px; }
 .ytps-ai-send { min-width:74px; }
 .ytps-ai-bottom-actions { justify-content:flex-end; margin-top:6px; padding-top:6px; border-top:0; }
 .ytps-ai-bottom-actions .ytps-quiet { margin-left:0; }
@@ -467,8 +465,7 @@
   .ytps-ai-proposal-body { max-height:280px; }
   #yt-persona-native-workspace .ytps-proposal-btn { min-height:36px; padding:5px 9px; font-size:11px; }
   .ytps-ai-input { min-height:84px; }
-  .ytps-ai-compose-row small { min-width:100px; font-size:9px; }
-  .ytps-ai-quick-actions .ytps-quiet { font-size:10px; padding-inline:4px; }
+  .ytps-ai-compose-row .ytps-quiet { font-size:11px; padding-inline:6px; }
   .ytps-ai-send { min-height:38px; }
 }
 
