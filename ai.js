@@ -4,54 +4,38 @@ export const BUILTIN_PERSONA_TEMPLATES = Object.freeze([
   {
     id: 'auto',
     name: '自由适配',
-    shortDesc: '不套固定框，按角色卡题材与氛围自动匹配最自然的笔法与段落',
+    shortDesc: '不套固定格式，根据当前角色卡题材与氛围自然落笔（推荐）',
     guide: '不要套用固定的五段公文式模板；根据当前角色卡的题材（现代/古风/西幻/奇幻/科幻/哨向/轻甜日常等）自行挑选最贴合的分段与语气，突出人物辨识度、说话气口、小习惯与与对手戏的火花。',
     skeleton: '',
   },
   {
     id: 'compact-ai',
     name: '精炼要点',
-    shortDesc: '极简条列高密度，省 Token 且 AI 扮演遵循度最高',
+    shortDesc: '简短条列、省 Token，模型扮演时最容易牢记人设细节',
     guide: '用紧凑克制的条列写法（总字数约 260~420 字），去掉冗长铺陈，每一句都留给 AI 真正能在对戏里用上的行为锚点、外貌特征和关系钩子。',
     skeleton: '姓名与身份：\n外貌与气质：\n核心性格与反差：\n说话腔调与习惯：\n边界或秘密：\n与对方的关系钩子：',
   },
   {
     id: 'rich-dossier',
     name: '完整档案',
-    shortDesc: '多维立体人物设定（外貌、性格反差、喜好雷点、秘密与关系），适合长线深玩',
+    shortDesc: '外貌、性格反差、习惯雷点、秘密与关系全写齐，适合长线深玩',
     guide: '给出丰满立体的完整人物档案（约 550~850 字），把外貌辨识度、反差性格、说话方式、生活痕迹、隐藏面与初始关系写扎实，方便直接长线开拍。',
     skeleton: '【基础档案】姓名、年龄/外观年纪、身份定位与所属阵营/圈层\n【外貌与第一印象】眉眼、身形、穿搭风格、声音或身上的气息等记忆点\n【性格底色与反差】平日面貌、被戳中逆鳞或动心时的另一面\n【说话与行为习惯】口癖、称呼习惯、小动作、喜好与明确雷点\n【过往与隐藏面】塑造他如今态度的关键经历、底牌或不想轻易示人的秘密\n【初始关系与入场火花】为什么会和 char 产生交集、两人之间自带张力的互动起点',
   },
   {
     id: 'prose-bio',
     name: '叙事小传',
-    shortDesc: '零表格感，用有画面感的文学人物小传自然铺开气质与故事感',
+    shortDesc: '不用方括号栏位，像小说人物介绍一样用自然段落来写',
     guide: '不要使用【】方括号栏位或条目清单；用 3~4 段富有画面感与文学质感的人物小传自然写清姓名、身份、外貌神态、性情脾气与入场处境，文风精准贴合原角色卡的世界观时代。',
     skeleton: '（不使用条目框，直接以自然段落撰写人物小传：先落姓名身份与初见印象，再写性情细节、说话与行事方式，最后落到与当前故事自然相交的那口气。）',
-  },
-  {
-    id: 'yaml-structured',
-    name: '结构化 YAML',
-    shortDesc: '清晰标准 YAML 键值骨架，适合习惯结构化人设的玩家与模型',
-    guide: '严格使用干净可读的 YAML 键值对输出 persona 正文（无需 Markdown 代码围栏），字段简洁具体、信息饱满。',
-    skeleton: 'name: \nage: \nidentity: \nappearance: \npersonality: \nspeech_style: \nhabits_and_quirks: \nlikes_and_dislikes: \nsecret_or_edge: \nrelationship_hook: ',
-  },
-  {
-    id: 'light-spark',
-    name: '轻巧日常 / 甜爽',
-    shortDesc: '拒绝苦大仇深，主打松弛、鲜活、有灵气与互动化学反应',
-    guide: '严禁强行塞入悲惨身世、债务压力或苦情软肋；把重心放在人物的灵气、小癖好、可爱或狡黠的脾气，以及和 char 相处时一碰就响的轻松化学反应。',
-    skeleton: '【基本画像】姓名、身份与令人放松的气质\n【外貌记忆点】一眼就能记住的神态、穿搭或小饰品\n【性格与小脾气】讨喜的鲜活点、偶尔让人拿他没办法的倔或皮\n【相处名场面触发器】容易和对方拌嘴、撒娇、护短或暗戳戳偏心的习惯\n【关系起点】轻松自然、一进场就能聊起来/玩起来的切入点',
   },
 ]);
 
 export const ASSISTANT_VIBE_CHIPS = Object.freeze([
   { id: 'relaxed', label: '松弛不苦情', hint: '拒绝苦大仇深、穷困债负或过度苦情设定，人物要有自己的松弛感、生活趣味或从容底气。' },
-  { id: 'equal-power', label: '强强势均力敌', hint: 'User 在气场、能力、智谋或筹码上与 char 平起平坐，双方交锋有来有往，不做被动依附者。' },
+  { id: 'equal-power', label: '强强对峙', hint: 'User 在气场、能力、智谋或筹码上与 char 平起平坐，双方交锋有来有往，不做被动依附者。' },
   { id: 'contrast', label: '高反差', hint: '塑造强烈而自然的人物反差（如外在体面温和内里锋利偏执，或表面散漫实则心细狠辣）。' },
-  { id: 'visual-rich', label: '外貌细节拉满', hint: '着重细写外貌辨识度：眉眼轮廓、身形比例、声音质感、穿搭细节与标志性小物件。' },
-  { id: 'banter', label: '互怼 / 拉扯', hint: '制造嘴硬互怼、针锋相对却不得不绑在一起的强互动化学反应，留出密集的对戏钩子。' },
-  { id: 'special-trait', label: '非人 / 特殊体质', hint: '贴合世界观赋予独特的非人血统、特殊体质、异能或隐秘身份，并写出具体感官/行为表现。' },
+  { id: 'visual-rich', label: '重外貌细节', hint: '着重细写外貌辨识度：眉眼轮廓、身形比例、声音质感、穿搭细节与标志性小物件。' },
 ]);
 
 export function normalizeCustomTemplates(raw = []) {
@@ -84,7 +68,8 @@ export function resolvePersonaTemplate(templateId = 'auto', customTemplates = []
   if (customHit) {
     return { ...customHit, isCustom: true };
   }
-  const builtinHit = BUILTIN_PERSONA_TEMPLATES.find(t => t.id === cleanId);
+  const aliasId = cleanId === 'yaml-structured' ? 'compact-ai' : (cleanId === 'light-spark' ? 'auto' : cleanId);
+  const builtinHit = BUILTIN_PERSONA_TEMPLATES.find(t => t.id === aliasId);
   return { ...(builtinHit || BUILTIN_PERSONA_TEMPLATES[0]), isCustom: false };
 }
 

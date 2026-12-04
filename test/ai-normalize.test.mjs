@@ -163,9 +163,9 @@ test('v1.2.0 anti-cliche Milo prompt, built-in & custom persona templates, and v
   assert.equal(SYSTEM_PROMPT.includes('保住奖学金'), false, 'SYSTEM_PROMPT 不得再强绑现实苦情生计举例');
   assert.ok(SYSTEM_PROMPT.includes('反八股准则'));
 
-  // 2) 内置模板齐全且自定义模板归一化安全
-  assert.equal(BUILTIN_PERSONA_TEMPLATES.length, 6);
-  assert.equal(ASSISTANT_VIBE_CHIPS.length, 6);
+  // 2) 内置模板精简为 4 套清晰定位（含老 ID 兼容回落）且自定义模板归一化安全
+  assert.equal(BUILTIN_PERSONA_TEMPLATES.length, 4);
+  assert.equal(ASSISTANT_VIBE_CHIPS.length, 4);
   const customList = normalizeCustomTemplates([
     { id: 'tpl_gufeng', name: '我的古风卡', guide: '克制雅致，不写苦情穷书生', skeleton: '【字号】\n【眉眼身姿】\n【性情】' },
     { id: '', name: '无效缺ID', skeleton: 'x' },
@@ -173,7 +173,8 @@ test('v1.2.0 anti-cliche Milo prompt, built-in & custom persona templates, and v
   ]);
   assert.equal(customList.length, 1);
   assert.equal(resolvePersonaTemplate('tpl_gufeng', customList).isCustom, true);
-  assert.equal(resolvePersonaTemplate('yaml-structured', customList).id, 'yaml-structured');
+  assert.equal(resolvePersonaTemplate('prose-bio', customList).id, 'prose-bio');
+  assert.equal(resolvePersonaTemplate('yaml-structured', customList).id, 'compact-ai');
   assert.equal(resolvePersonaTemplate('non-existent', customList).id, 'auto');
 
   // 3) dataPrompt 精准注入自定义模板骨架、写法偏好与多选灵感标签
@@ -187,14 +188,14 @@ test('v1.2.0 anti-cliche Milo prompt, built-in & custom persona templates, and v
   assert.ok(promptCustom.includes('克制雅致，不写苦情穷书生'));
   assert.ok(promptCustom.includes('【眉眼身姿】'));
   assert.ok(promptCustom.includes('松弛不苦情'));
-  assert.ok(promptCustom.includes('强强势均力敌'));
+  assert.ok(promptCustom.includes('强强对峙'));
 
-  // 4) 内置 YAML 模板注入验证
-  const promptYaml = dataPrompt('propose', {
+  // 4) 内置「叙事小传」模板注入验证
+  const promptProse = dataPrompt('propose', {
     request: '给我两版',
-    templateId: 'yaml-structured',
+    templateId: 'prose-bio',
   });
-  assert.ok(promptYaml.includes('结构化 YAML'));
-  assert.ok(promptYaml.includes('speech_style:'));
+  assert.ok(promptProse.includes('叙事小传'));
+  assert.ok(promptProse.includes('自然段落'));
 });
 

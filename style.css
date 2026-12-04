@@ -575,101 +575,206 @@
   .ytps-preview-desc { font-size:14px; }
 }
 
-/* v1.2.0 Milo 输出模板切换条、自定义模板工坊与快捷灵感胶囊 */
-.ytps-ai-tpl-bar {
+/* v1.2.1 Milo 可折叠输出模板单行条、带解释卡片清单与单行灵感胶囊（强前缀抵御宿主 button 重置） */
+#yt-persona-native-workspace .ytps-ai-tpl-bar {
   display:flex;
   flex-direction:column;
-  gap:6px;
-  padding:8px 10px;
   margin-bottom:8px;
   border:1px solid var(--ytps-line);
   border-radius:var(--ytps-radius);
   background:color-mix(in srgb, var(--ytps-panel) 72%, transparent);
+  overflow:hidden;
 }
-.ytps-ai-tpl-row {
-  display:flex;
-  align-items:flex-start;
-  gap:8px;
-  flex-wrap:wrap;
-}
-.ytps-ai-tpl-pills {
-  display:flex;
-  flex-wrap:wrap;
-  gap:5px;
-  flex:1 1 220px;
-}
-.ytps-ai-tpl-pill {
+#yt-persona-native-workspace .ytps-ai-tpl-toggle {
   appearance:none;
-  display:inline-flex;
-  align-items:center;
-  gap:4px;
-  padding:3px 9px;
-  border-radius:999px;
-  border:1px solid var(--ytps-line);
-  background:transparent;
-  color:var(--ytps-text);
-  font-size:11.5px;
-  line-height:1.45;
-  cursor:pointer;
-  transition:border-color .14s ease, background-color .14s ease, color .14s ease;
-}
-.ytps-ai-tpl-pill:hover {
-  border-color:color-mix(in srgb, var(--ytps-accent) 60%, var(--ytps-line));
-}
-.ytps-ai-tpl-pill.is-active {
-  border-color:var(--ytps-accent);
-  background:color-mix(in srgb, var(--ytps-accent) 16%, transparent);
-  color:var(--ytps-accent);
-  font-weight:600;
-}
-.ytps-ai-tpl-pill.is-custom i { font-size:10px; opacity:.85; }
-.ytps-ai-tpl-pill.is-add {
-  border-style:dashed;
-  color:var(--ytps-em);
-}
-.ytps-ai-tpl-pill.is-add:hover,
-.ytps-ai-tpl-pill.is-add.is-active {
-  border-style:solid;
-  color:var(--ytps-accent);
-}
-.ytps-ai-tpl-desc-row {
+  width:100%;
   display:flex;
   align-items:center;
   justify-content:space-between;
   gap:8px;
-  flex-wrap:wrap;
+  padding:7px 10px;
+  margin:0;
+  border:0 !important;
+  border-radius:0 !important;
+  background:transparent !important;
+  color:var(--ytps-text);
+  font-size:12px;
+  line-height:1.4;
+  cursor:pointer;
+  text-align:left;
 }
-.ytps-ai-tpl-desc {
+#yt-persona-native-workspace .ytps-ai-tpl-toggle:hover {
+  background:color-mix(in srgb, var(--ytps-accent) 8%, transparent) !important;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-toggle-left {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-toggle-left i {
+  color:var(--ytps-accent);
+  font-size:11.5px;
+  flex:none;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-toggle-right {
+  font-size:11.5px;
+  color:var(--ytps-accent);
+  flex:none;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-drawer {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:8px 10px 10px;
+  border-top:1px solid var(--ytps-line);
+}
+#yt-persona-native-workspace .ytps-ai-tpl-list {
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-option-wrap {
+  display:flex;
+  align-items:stretch;
+  gap:6px;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-option {
+  appearance:none;
+  width:100%;
+  flex:1 1 auto;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:2px;
+  padding:7px 10px;
+  margin:0;
+  border:1px solid var(--ytps-line) !important;
+  border-radius:8px !important;
+  background:color-mix(in srgb, var(--ytps-bg) 42%, transparent) !important;
+  color:var(--ytps-text);
+  text-align:left;
+  cursor:pointer;
+  transition:border-color .14s ease, background-color .14s ease;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-option:hover {
+  border-color:color-mix(in srgb, var(--ytps-accent) 60%, var(--ytps-line)) !important;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-option.is-active {
+  border-color:var(--ytps-accent) !important;
+  background:color-mix(in srgb, var(--ytps-accent) 13%, transparent) !important;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-opt-head {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  font-size:12.5px;
+  line-height:1.35;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-dot {
+  width:10px;
+  height:10px;
+  border-radius:50%;
+  border:1.5px solid var(--ytps-em);
+  flex:none;
+  box-sizing:border-box;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-option.is-active .ytps-ai-tpl-dot {
+  border-color:var(--ytps-accent);
+  background:var(--ytps-accent);
+  box-shadow:inset 0 0 0 2px var(--ytps-bg);
+}
+#yt-persona-native-workspace .ytps-ai-tpl-tag {
+  padding:1px 6px;
+  border-radius:999px;
+  font-size:10px;
+  line-height:1.35;
+  color:var(--ytps-em);
+  background:color-mix(in srgb, var(--ytps-text) 8%, transparent);
+}
+#yt-persona-native-workspace .ytps-ai-tpl-tag.is-custom {
+  color:var(--ytps-accent);
+  background:color-mix(in srgb, var(--ytps-accent) 16%, transparent);
+}
+#yt-persona-native-workspace .ytps-ai-tpl-opt-desc {
+  display:block;
+  padding-left:16px;
   font-size:11.5px;
   line-height:1.45;
   color:var(--ytps-em);
 }
-.ytps-ai-tpl-custom-ops {
-  display:inline-flex;
-  align-items:center;
-  gap:8px;
+#yt-persona-native-workspace .ytps-ai-tpl-custom-ops {
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  gap:4px;
   flex:none;
 }
-.ytps-ai-tpl-link {
+#yt-persona-native-workspace .ytps-ai-tpl-drawer-foot {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding-top:2px;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-add-btn {
   appearance:none;
-  border:0;
-  background:transparent;
-  padding:0;
-  font-size:11.5px;
-  color:var(--ytps-accent);
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 10px;
+  margin:0;
+  border:1px dashed var(--ytps-line) !important;
+  border-radius:7px !important;
+  background:transparent !important;
+  color:var(--ytps-text);
+  font-size:12px;
   cursor:pointer;
 }
-.ytps-ai-tpl-link:hover { text-decoration:underline; }
-.ytps-ai-tpl-link.is-danger { color:#d95f5f; }
-.ytps-ai-tpl-editor {
+#yt-persona-native-workspace .ytps-ai-tpl-add-btn:hover,
+#yt-persona-native-workspace .ytps-ai-tpl-add-btn.is-active {
+  border-style:solid !important;
+  border-color:var(--ytps-accent) !important;
+  color:var(--ytps-accent);
+  background:color-mix(in srgb, var(--ytps-accent) 10%, transparent) !important;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-mini-btn {
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:4px 8px;
+  margin:0;
+  border:1px solid var(--ytps-line) !important;
+  border-radius:6px !important;
+  background:transparent !important;
+  color:var(--ytps-em);
+  font-size:11px;
+  line-height:1.3;
+  cursor:pointer;
+  white-space:nowrap;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-mini-btn:hover {
+  border-color:var(--ytps-accent) !important;
+  color:var(--ytps-text);
+}
+#yt-persona-native-workspace .ytps-ai-tpl-mini-btn.is-danger {
+  color:#e58888;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-mini-btn.is-danger:hover {
+  border-color:#e87979 !important;
+  color:#fff;
+  background:color-mix(in srgb, #e87979 20%, transparent) !important;
+}
+#yt-persona-native-workspace .ytps-ai-tpl-editor {
   display:flex;
   flex-direction:column;
   gap:8px;
-  margin-top:4px;
   padding-top:8px;
   border-top:1px dashed var(--ytps-line);
 }
-.ytps-ai-tpl-ed-head {
+#yt-persona-native-workspace .ytps-ai-tpl-ed-head {
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -677,88 +782,67 @@
   font-size:12.5px;
   color:var(--ytps-text);
 }
-.ytps-ai-tpl-ed-field {
+#yt-persona-native-workspace .ytps-ai-tpl-ed-field {
   display:flex;
   flex-direction:column;
   gap:4px;
 }
-.ytps-ai-tpl-ed-field label {
+#yt-persona-native-workspace .ytps-ai-tpl-ed-field label {
   font-size:11.5px;
   color:var(--ytps-em);
 }
-.ytps-ai-tpl-ed-label-row {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:6px;
-  flex-wrap:wrap;
+#yt-persona-native-workspace .ytps-ai-tpl-seed-select {
+  font-size:12px;
+  padding:5px 8px;
 }
-.ytps-ai-tpl-seeds {
-  display:flex;
-  flex-wrap:wrap;
-  gap:4px;
-}
-.ytps-ai-tpl-seed-btn {
-  appearance:none;
-  padding:2px 7px;
-  border-radius:6px;
-  border:1px solid var(--ytps-line);
-  background:transparent;
-  color:var(--ytps-em);
-  font-size:11px;
-  cursor:pointer;
-}
-.ytps-ai-tpl-seed-btn:hover {
-  border-color:var(--ytps-accent);
-  color:var(--ytps-accent);
-}
-.ytps-ai-tpl-skeleton {
+#yt-persona-native-workspace .ytps-ai-tpl-skeleton {
   font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size:12px;
   line-height:1.55;
 }
-.ytps-ai-tpl-ed-foot {
+#yt-persona-native-workspace .ytps-ai-tpl-ed-foot {
   display:flex;
   align-items:center;
   justify-content:flex-end;
   gap:8px;
 }
-.ytps-ai-vibe-bar {
+#yt-persona-native-workspace .ytps-ai-vibe-bar {
   display:flex;
   align-items:center;
   gap:6px;
   flex-wrap:wrap;
   margin-bottom:6px;
 }
-.ytps-ai-vibe-label {
+#yt-persona-native-workspace .ytps-ai-vibe-label {
   font-size:11px;
   color:var(--ytps-em);
   flex:none;
 }
-.ytps-ai-vibe-pills {
+#yt-persona-native-workspace .ytps-ai-vibe-pills {
   display:flex;
   flex-wrap:wrap;
-  gap:4px;
+  gap:5px;
 }
-.ytps-ai-vibe-pill {
+#yt-persona-native-workspace .ytps-ai-vibe-pill {
   appearance:none;
-  padding:2px 8px;
-  border-radius:999px;
-  border:1px solid var(--ytps-line);
-  background:transparent;
+  padding:3px 9px;
+  margin:0;
+  border-radius:999px !important;
+  border:1px solid var(--ytps-line) !important;
+  background:transparent !important;
   color:var(--ytps-em);
   font-size:11px;
-  line-height:1.45;
+  line-height:1.4;
   cursor:pointer;
   transition:border-color .14s ease, background-color .14s ease, color .14s ease;
 }
-.ytps-ai-vibe-pill:hover {
-  border-color:color-mix(in srgb, var(--ytps-accent) 55%, var(--ytps-line));
+#yt-persona-native-workspace .ytps-ai-vibe-pill:hover {
+  border-color:color-mix(in srgb, var(--ytps-accent) 55%, var(--ytps-line)) !important;
   color:var(--ytps-text);
 }
-.ytps-ai-vibe-pill.is-active {
-  border-color:var(--ytps-accent);
-  background:color-mix(in srgb, var(--ytps-accent) 16%, transparent);
+#yt-persona-native-workspace .ytps-ai-vibe-pill.is-active {
+  border-color:var(--ytps-accent) !important;
+  background:color-mix(in srgb, var(--ytps-accent) 16%, transparent) !important;
   color:var(--ytps-accent);
   font-weight:600;
 }
