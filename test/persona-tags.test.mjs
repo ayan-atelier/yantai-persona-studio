@@ -372,3 +372,28 @@ test('v1.1.13 Milo refineCurrentPersona prompt & UI card bind button: 保留当�
   assert.ok(html.includes('data-bind-card="1"'), '聊天态候选卡片应提供「导入并绑给当前角色」按钮');
   assert.ok(html.includes('data-inherit-from="ye.png"'), '微调候选导入按钮应透传母版人设 ID 以继承头像和标签');
 });
+
+test('v1.2.5 current persona card renders full untruncated description in fixed-height scrollable container', () => {
+  const longDesc = `${'【第一段设定】'.repeat(45)}\n\n【末尾秘密】只有在滑动到底部时才能看到的完整结尾内容。`;
+  const app = createApp({ actions: {} });
+  app.state = {
+    activeTab: 'current',
+    personaTags: [],
+    externalTags: { byPersonaId: {}, catalog: [] },
+    personaMeta: {},
+    current: {
+      scope: 'card',
+      persona: { id: 'bai.png', name: '白鸟', description: longDesc, avatarRef: '/User Avatars/bai.png' },
+    },
+    personas: [{ id: 'bai.png', name: '白鸟', description: longDesc }],
+  };
+  const html = app.current();
+  assert.ok(html.includes('class="ytps-current-desc"'), '应渲染独立可滑动的正文容器 .ytps-current-desc');
+  assert.ok(html.includes('只有在滑动到底部时才能看到的完整结尾内容。'), '长设定不得在 260 字处被截断');
+  assert.ok(html.includes('ytps-current-expand-btn'), '卡片右上角应保留全屏展开预览图标按钮');
+  assert.equal(
+    /<div class="ytps-current"[^>]*data-action="preview-persona"/.test(html),
+    false,
+    '外层 .ytps-current 容器不应绑定点击弹窗，防止在正文内滑动或选字时误触',
+  );
+});

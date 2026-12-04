@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.4",
+  "latest": "1.2.5",
   "releases": [
+    {
+      "version": "1.2.5",
+      "branch": "v1.2.5",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "「当前」页 User 人设卡片升级为固定最大高度＋框内直接滑动阅读设定全文（完整保留段落换行、不再在 260 字处截断）；同时保留头像/标题与右上角展开图标一键全屏预览，滑动阅读与复制文字零误触弹窗。"
+    },
     {
       "version": "1.2.4",
       "branch": "v1.2.4",

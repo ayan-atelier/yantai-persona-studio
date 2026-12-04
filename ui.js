@@ -1,5 +1,5 @@
-import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.4';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.4';
+import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.5';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.5';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },
@@ -281,10 +281,13 @@ class App {
       ? '<div class="ytps-row-tags ytps-current-tags" role="list" aria-label="人设标签">' + curTags.map(tag => this.renderTagPill(tag, { staticPill: true })).join('') + '</div>'
       : '';
     const canPreviewCurrent = Boolean(p?.id);
-    const currentClickAttrs = canPreviewCurrent
-      ? ' data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="点击完整浏览这份人设"'
+    const previewTriggerAttrs = canPreviewCurrent
+      ? ' data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="全屏完整浏览这份人设"'
       : '';
-    return '<div class="ytps-current' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + currentClickAttrs + '><div class="ytps-current-avatar">' + (p.avatarRef ? '<img src="' + esc(p.avatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + '</div><h2>' + esc(name) + '</h2>' + curTagsHtml + '<p>' + esc(short(desc, 260)) + '</p></div></div>' +
+    const expandBtnHtml = canPreviewCurrent
+      ? '<button type="button" class="ytps-icon-btn ytps-current-expand-btn" data-action="preview-persona" data-id="' + esc(p.id) + '" title="全屏完整浏览这份人设" aria-label="全屏浏览"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>'
+      : '';
+    return '<div class="ytps-current"><div class="ytps-current-avatar' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '>' + (p.avatarRef ? '<img src="' + esc(p.avatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-current-head"><div class="ytps-current-title-wrap' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + '</div><h2>' + esc(name) + '</h2></div>' + expandBtnHtml + '</div>' + curTagsHtml + '<div class="ytps-current-desc" tabindex="0" aria-label="当前人设设定全文">' + esc(desc) + '</div></div></div>' +
       '<div class="ytps-section-title"><strong>绑定到：</strong></div>' +
       '<div class="ytps-binding-grid" role="group" aria-label="绑定到">' + rows.map(([scope, label]) => { const active = this.state.current?.scope === scope; return '<button class="ytps-choice ' + (active ? 'is-active' : '') + '" data-action="bind-current" data-scope="' + scope + '" data-mode="' + (active ? 'none' : 'bind') + '" aria-pressed="' + active + '" title="' + (active ? '再次点击解除绑定' : '绑定到' + label) + '">' + label + (active ? ' <i class="fa-solid fa-link" aria-hidden="true"></i>' : '') + '</button>'; }).join('') + '</div>';
   }
