@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.5",
+  "latest": "1.2.6",
   "releases": [
+    {
+      "version": "1.2.6",
+      "branch": "v1.2.6",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "PC 宽屏「人设档案」列表预览体验优化：将卡片摘要上限由 155 字放宽至 800 字并交由 CSS 按视口自适应行数省略（桌面端显示 6~7 行、字号微调至 12px / 行高 1.55，彻底告别宽屏只排一行半下面大片留白），同时封顶超宽屏头像列宽与卡片最大高度防止长竖图撑高；手机端保持原 4~5 行紧凑排版不变。"
+    },
     {
       "version": "1.2.5",
       "branch": "v1.2.5",

@@ -204,7 +204,7 @@ test('v1.1.12 clicking persona card opens full untruncated read-only preview mod
   };
 
   try {
-    const longDesc = '甲'.repeat(260) + '结尾暗藏彩蛋';
+    const longDesc = '甲'.repeat(860) + '结尾暗藏彩蛋';
     const app = createApp();
     app.root = mockRoot;
     app.state.personas = [
@@ -396,4 +396,36 @@ test('v1.2.5 current persona card renders full untruncated description in fixed-
     false,
     '外层 .ytps-current 容器不应绑定点击弹窗，防止在正文内滑动或选字时误触',
   );
+});
+
+test('v1.2.6 persona library cards widen summary budget for desktop CSS multi-line clamping while keeping mobile compact', async () => {
+  const fs = await import('node:fs');
+  const desc420 = `${'少年出身秦岭采药世家，自幼随母识百草，性格沉静机敏。'.repeat(18)}末尾线索节点。`;
+  assert.ok(desc420.length > 400 && desc420.length < 800);
+  const app = createApp({ actions: {} });
+  app.state = {
+    activeTab: 'library',
+    personaTags: [],
+    externalTags: { byPersonaId: {}, catalog: [] },
+    personaMeta: {},
+    personaGroups: [],
+    current: {},
+    personas: [{ id: 'herb.png', name: '采药女', description: desc420, avatarRef: '/User Avatars/herb.png' }],
+  };
+  const rowHtml = app.personaRow(app.state.personas[0], {});
+  assert.ok(
+    rowHtml.includes('末尾线索节点。'),
+    '人设档案列表页 400+ 字设定不应再在 155 字处被提前砍断，交由 CSS 按屏宽行数省略',
+  );
+
+  const hugeDesc = '长'.repeat(1000);
+  const hugeRowHtml = app.personaRow({ id: 'huge.png', name: '长篇', description: hugeDesc }, {});
+  assert.ok(!hugeRowHtml.includes('长'.repeat(850)), '超长万字设定仍应在 800 字封顶防止 DOM 膨胀');
+
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('min(23%,196px)'), 'PC 端头像列宽应设置 196px 上限防止超宽屏拉成巨幅卡片');
+  assert.ok(css.includes('max-height:248px'), 'PC 端单张人设卡片应设最大高度上限');
+  assert.ok(css.includes('-webkit-line-clamp:7'), 'PC 端卡片摘要应启用 7 行（有标签 6 行）多行省略');
+  assert.ok(css.includes('-webkit-line-clamp:6'), 'PC 端带标签人设卡片应启用 6 行省略');
+  assert.ok(css.includes('font-size:11px; line-height:1.5'), '手机窄屏应保留原 11px 紧凑排版');
 });
