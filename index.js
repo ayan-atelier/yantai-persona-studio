@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.7';
-import { openVersionDialog } from './version-ui.js?v=1.2.7';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.7';
-import { createStorage } from './storage.js?v=1.2.7';
-import * as uiModule from './ui.js?v=1.2.7';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.7';
-import { createSyncClient } from './sync-client.js?v=1.2.7';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.8';
+import { openVersionDialog } from './version-ui.js?v=1.2.8';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.8';
+import { createStorage } from './storage.js?v=1.2.8';
+import * as uiModule from './ui.js?v=1.2.8';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.8';
+import { createSyncClient } from './sync-client.js?v=1.2.8';
 
 (async () => {
   'use strict';
@@ -541,26 +541,48 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
       if (eBroken !== cBroken) return eBroken ? candidate : existing;
       return existing;
     };
+    const assistantTurnKey = turn => String(turn?.turnId || `${turn?.at || 0}|${turn?.user || ''}|${turn?.assistant || turn?.memory || ''}`);
     const threadKeys = new Set([...Object.keys(remote.assistantThreads || {}), ...Object.keys(local.assistantThreads || {})]);
     for (const key of threadKeys) {
       const remoteThread = remote.assistantThreads?.[key];
       const localThread = local.assistantThreads?.[key];
+      const turnsRemoved = {};
+      for (const src of [localThread?.turnsRemoved, remoteThread?.turnsRemoved]) {
+        if (!src || typeof src !== 'object') continue;
+        for (const [tid, at] of Object.entries(src)) {
+          const ts = Number(at || 0);
+          if (tid && ts > 0) turnsRemoved[tid] = Math.max(Number(turnsRemoved[tid] || 0), ts);
+        }
+      }
+      const removedEntries = Object.entries(turnsRemoved);
+      const mergedTurnsRemoved = removedEntries.length > 120
+        ? Object.fromEntries(removedEntries.sort((a, b) => b[1] - a[1]).slice(0, 120))
+        : turnsRemoved;
       const incomingTurns = [
         ...(Array.isArray(remoteThread?.turns) ? remoteThread.turns : []),
         ...(Array.isArray(localThread?.turns) ? localThread.turns : []),
-      ].filter(survivesAssistantClear);
+      ].filter(turn => {
+        if (!survivesAssistantClear(turn)) return false;
+        const id = assistantTurnKey(turn);
+        const removedAt = Number(mergedTurnsRemoved[id] || 0);
+        if (removedAt > 0 && removedAt >= Number(turn?.at || 0)) return false;
+        return true;
+      });
       const byId = new Map();
       for (const turn of incomingTurns) {
-        const id = String(turn?.turnId || `${turn?.at || 0}|${turn?.user || ''}|${turn?.assistant || turn?.memory || ''}`);
+        const id = assistantTurnKey(turn);
         byId.set(id, preferTurn(byId.get(id), turn));
       }
       const base = { ...(localThread || {}), ...(remoteThread || {}) };
-      threads[key] = {
+      const nextThread = {
         ...base,
         target: remoteThread?.target || localThread?.target,
         turns: [...byId.values()].sort((a, b) => Number(a?.at || 0) - Number(b?.at || 0)),
         updatedAt: Math.max(Number(localThread?.updatedAt || 0), Number(remoteThread?.updatedAt || 0)),
       };
+      if (Object.keys(mergedTurnsRemoved).length) nextThread.turnsRemoved = mergedTurnsRemoved;
+      else delete nextThread.turnsRemoved;
+      threads[key] = nextThread;
     }
     result.assistantThreads = threads;
     const tplRemoved = { ...(local.assistantTemplatesRemoved || {}), ...(remote.assistantTemplatesRemoved || {}) };
@@ -864,15 +886,37 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
     return { chatId: adapter.chatKey(ctx), cardKey: adapter.cardKey(ctx), legacyCardKey: adapter.cardFingerprint(ctx), character: adapter.currentCharacter(ctx), chatTitle: adapter.chatTitle(ctx) };
   }
   function globalAssistantTarget() { return { scope: 'global', cardKey: '*', legacyCardKey: '*', chatId: '*' }; }
+  function assistantTurnId(turn) {
+    return String(turn?.turnId || `${turn?.at || 0}|${turn?.user || ''}|${turn?.assistant || turn?.memory || ''}`);
+  }
   function mergeAssistantThreadsToGlobal() {
     state.assistantThreads = state.assistantThreads && typeof state.assistantThreads === 'object' ? state.assistantThreads : {};
     const existing = state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY];
     const global = existing && typeof existing === 'object' ? { ...existing } : { id: GLOBAL_ASSISTANT_THREAD_KEY, ...globalAssistantTarget(), createdAt: Date.now(), updatedAt: Date.now(), turns: [] };
+    const turnsRemoved = {};
+    const collectRemoved = src => {
+      if (!src || typeof src !== 'object') return;
+      for (const [tid, at] of Object.entries(src)) {
+        const ts = Number(at || 0);
+        if (tid && ts > 0) turnsRemoved[tid] = Math.max(Number(turnsRemoved[tid] || 0), ts);
+      }
+    };
+    collectRemoved(global.turnsRemoved);
+    for (const [key, thread] of Object.entries(state.assistantThreads)) {
+      if (key === GLOBAL_ASSISTANT_THREAD_KEY || key.startsWith(`${GLOBAL_ASSISTANT_THREAD_KEY}|new_`)) continue;
+      collectRemoved(thread?.turnsRemoved);
+    }
     const byId = new Map();
     const clearAt = Number(state.assistantGlobalClearedAt || 0);
-    const survivesClear = turn => clearAt <= 0 || Number(turn?.at || 0) > clearAt;
+    const survivesClear = turn => {
+      if (clearAt > 0 && Number(turn?.at || 0) <= clearAt) return false;
+      const id = assistantTurnId(turn);
+      const removedAt = Number(turnsRemoved[id] || 0);
+      if (removedAt > 0 && removedAt >= Number(turn?.at || 0)) return false;
+      return true;
+    };
     for (const turn of (Array.isArray(global.turns) ? global.turns : []).filter(survivesClear)) {
-      const id = String(turn?.turnId || `${turn?.at || 0}|${turn?.user || ''}|${turn?.assistant || turn?.memory || ''}`);
+      const id = assistantTurnId(turn);
       if (!byId.has(id)) byId.set(id, turn);
     }
     // A clear is a portable tombstone. Without it, old card-scoped archives
@@ -880,8 +924,8 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
     if (!clearAt) {
       for (const [key, thread] of Object.entries(state.assistantThreads)) {
         if (key === GLOBAL_ASSISTANT_THREAD_KEY || key.startsWith(`${GLOBAL_ASSISTANT_THREAD_KEY}|new_`)) continue;
-        for (const turn of (Array.isArray(thread?.turns) ? thread.turns : [])) {
-          const id = String(turn?.turnId || `${turn?.at || 0}|${turn?.user || ''}|${turn?.assistant || turn?.memory || ''}`);
+        for (const turn of (Array.isArray(thread?.turns) ? thread.turns : []).filter(survivesClear)) {
+          const id = assistantTurnId(turn);
           if (!byId.has(id)) byId.set(id, turn);
         }
       }
@@ -889,6 +933,8 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
     global.id = GLOBAL_ASSISTANT_THREAD_KEY;
     global.target = globalAssistantTarget();
     global.turns = [...byId.values()].sort((a, b) => Number(a?.at || 0) - Number(b?.at || 0));
+    if (Object.keys(turnsRemoved).length) global.turnsRemoved = turnsRemoved;
+    else delete global.turnsRemoved;
     global.createdAt = Math.min(Number(global.createdAt || Date.now()), ...global.turns.map(turn => Number(turn?.at || Date.now())));
     global.updatedAt = Math.max(Number(global.updatedAt || 0), ...global.turns.map(turn => Number(turn?.at || 0)), clearAt);
     state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY] = global;
@@ -1018,7 +1064,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
     const refineSourceId = String(meta?.refineSourceId || '').trim();
     thread.turns = [...(Array.isArray(thread.turns) ? thread.turns : []), {
       turnId: makeTurnId(),
-      user: String(user).slice(0, 2400),
+      user: String(user).slice(0, 6000),
       assistant: answer,
       memory,
       proposals: proposalData,
@@ -2237,9 +2283,11 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
         assistantAbortController = null;
         const thread = activeAssistantThread(activeTarget());
         thread.turns = [];
+        delete thread.turnsRemoved;
         thread.updatedAt = Date.now();
         if (thread.id !== GLOBAL_ASSISTANT_THREAD_KEY && state.assistantThreads?.[GLOBAL_ASSISTANT_THREAD_KEY]) {
           state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY].turns = [];
+          delete state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY].turnsRemoved;
           state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY].updatedAt = Date.now();
         }
         localAssistantThreadKey = '';
@@ -2247,6 +2295,43 @@ import { createSyncClient } from './sync-client.js?v=1.2.7';
         state.assistantGlobalClearedAt = Date.now();
         await save({ syncGallery: false });
         return activeAssistantThread(activeTarget());
+      },
+      async deleteAssistantTurn({ turnIndex = -1, turnKey = '' } = {}) {
+        const thread = activeAssistantThread(activeTarget());
+        const turns = Array.isArray(thread.turns) ? thread.turns : [];
+        const wantedKey = String(turnKey || '').trim();
+        let idx = -1;
+        if (wantedKey) {
+          idx = turns.findIndex(turn => assistantTurnId(turn) === wantedKey || String(turn?.turnId || '') === wantedKey || String(turn?.at || '') === wantedKey);
+        }
+        if (idx < 0 && Number.isInteger(turnIndex) && turnIndex >= 0 && turnIndex < turns.length) {
+          idx = turnIndex;
+        }
+        if (idx < 0) return { ok: false, thread, suggestions: [] };
+        const removed = turns[idx];
+        const removedId = assistantTurnId(removed);
+        const removedAt = Math.max(Date.now(), Number(removed?.at || 0) + 1);
+        thread.turnsRemoved = { ...(thread.turnsRemoved && typeof thread.turnsRemoved === 'object' ? thread.turnsRemoved : {}), [removedId]: removedAt };
+        thread.turns = turns.filter((_, i) => i !== idx);
+        thread.updatedAt = removedAt;
+        if (thread.id !== GLOBAL_ASSISTANT_THREAD_KEY && state.assistantThreads?.[GLOBAL_ASSISTANT_THREAD_KEY]) {
+          const gThread = state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY];
+          if (Array.isArray(gThread.turns) && gThread.turns.some(item => assistantTurnId(item) === removedId)) {
+            gThread.turns = gThread.turns.filter(item => assistantTurnId(item) !== removedId);
+            gThread.turnsRemoved = { ...(gThread.turnsRemoved && typeof gThread.turnsRemoved === 'object' ? gThread.turnsRemoved : {}), [removedId]: removedAt };
+            gThread.updatedAt = removedAt;
+          }
+        }
+        await save({ syncGallery: false });
+        const updatedThread = activeAssistantThread(activeTarget());
+        const remaining = Array.isArray(updatedThread?.turns) ? updatedThread.turns : [];
+        const latestWithProposals = [...remaining].reverse().find(item => Array.isArray(item?.proposals) && item.proposals.length);
+        return {
+          ok: true,
+          removedId,
+          thread: updatedThread,
+          suggestions: latestWithProposals ? latestWithProposals.proposals.slice(0, 2) : [],
+        };
       },
       async newAssistantThread() {
         assistantGenerationToken += 1;

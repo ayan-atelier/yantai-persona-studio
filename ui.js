@@ -1,5 +1,5 @@
-import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.7';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.7';
+import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.8';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.8';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },
@@ -839,7 +839,12 @@ class App {
     const turnKey = String(turn?.turnId || turn?.at || ('turn_' + turnIndex));
     const cardsHtml = this.renderProposalCards(proposals, { turnKey, turnIndex, streaming: false, refineSourceId: String(turn?.refineSourceId || '') });
     if (!user && !answer && !cardsHtml) return '';
+    const turnBarHtml = '<div class="ytps-ai-turn-bar">'
+      + '<span class="ytps-ai-turn-index">第 ' + (turnIndex + 1) + ' 轮</span>'
+      + '<button type="button" class="ytps-ai-turn-del" data-action="delete-assistant-turn" data-turn="' + turnIndex + '" data-turn-key="' + esc(turnKey) + '" title="删除这一轮对话与候选（不影响已导入的人设）"' + (this.state.aiBusy ? ' disabled' : '') + '><i class="fa-regular fa-trash-can"></i> 删除本轮</button>'
+      + '</div>';
     return '<article class="ytps-ai-turn">'
+      + turnBarHtml
       + (user ? '<div class="ytps-ai-bubble ytps-ai-user"><b>你</b><p>' + esc(short(user, 2400)) + '</p></div>' : '')
       + (answer ? '<div class="ytps-ai-bubble ytps-ai-assistant"><b>Milo</b><p>' + esc(answer) + '</p></div>' : '')
       + cardsHtml
@@ -1016,10 +1021,14 @@ class App {
       + '</div></div>' + vibeAddFormHtml + '</div>';
 
     const promptPlaceholder = refineChecked
-      ? '基于「' + (curPersonaName || '当前人设') + '」按当前角色微调：写下想调整的身份或关系（留空直接点发送也会给出两版微调方案）……'
+      ? (turns.length
+        ? '继续微调「' + (curPersonaName || '当前人设') + '」：写下想调整的地方，直接点发送即可……'
+        : '基于「' + (curPersonaName || '当前人设') + '」按当前角色微调：写下想调整的身份或关系（留空直接点发送也会给出两版微调方案）……')
       : (selectedVibes.length
         ? '已选灵感可直接点发送，也可以再补一句想要的身份或氛围……'
-        : '请和 Milo 描述一下你想要的人设感觉，或直接点上方灵感标签开拍……');
+        : (turns.length
+          ? '继续和 Milo 聊：告诉他哪一版想怎么改（如“第1版换个职业，性格再松弛点”）……'
+          : '请和 Milo 描述一下你想要的人设感觉，或直接点上方灵感标签开拍……'));
     let auxBadgeHtml = '';
     try {
       const stMate = globalThis?.[Symbol.for('yantai.control.registry.v1')]?.modules?.get?.('st-mate');
@@ -1549,6 +1558,22 @@ class App {
     }
     if (action === 'new-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.aiPrompt = ''; this.state.suggestions = []; const thread = await this.call('newAssistantThread'); if (thread?.activeThreadKey) this.state.assistantActiveThreadKey = thread.activeThreadKey; this.state.aiSessionFresh = false; this.render(); return; }
     if (action === 'clear-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.suggestions = []; this.state.aiPrompt = ''; const cleared = await this.call('clearAssistantThread'); if (cleared?.id) this.state.assistantActiveThreadKey = cleared.id; this.state.aiSessionFresh = false; this.render(); return; }
+    if (action === 'delete-assistant-turn') {
+      if (this.state.aiBusy) return;
+      const turnIndex = Number(el.dataset.turn);
+      const turnKey = String(el.dataset.turnKey || '');
+      const res = await this.call('deleteAssistantTurn', { turnIndex, turnKey });
+      if (res?.ok !== false) {
+        if (Array.isArray(res?.suggestions)) this.state.suggestions = res.suggestions;
+        if (res?.thread?.id) {
+          this.state.assistantActiveThreadKey = res.thread.id;
+          this.state.assistantThreads = { ...(this.state.assistantThreads || {}), [res.thread.id]: res.thread };
+        }
+        this.render();
+        this.options.report?.('已删除该轮对话。', 'info');
+      }
+      return;
+    }
     if (action === 'assistant-send') {
       const refineCurrentPersona = Boolean(this.state.refineCurrentPersona === true && (this.state.current?.persona?.id || this.state.current?.persona?.name));
       const vibeCatalog = normalizeVibeChips(this.state.assistantVibeChips);

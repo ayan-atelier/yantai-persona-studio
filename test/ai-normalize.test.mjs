@@ -235,3 +235,99 @@ test('v1.2.7 mergeSharedState keeps newly selected Milo assistantTemplateId inst
   assert.equal(norm.assistantTemplateUpdatedAt, 1796640800000);
 });
 
+test('v1.2.8 Milo raises base persona, candidate, memory and request budgets to avoid long YAML/dossier truncation', async () => {
+  const { dataPrompt } = await import('../ai.js');
+
+  const yamlBase5000 = `name: 沈栖\nappearance: 黑发偏冷白皮\n${'wardrobe_detail: 居家针织衫与素色棉麻长裙。\n'.repeat(185)}home_wear: 晚间常穿旧白衬衫与薄针织开衫\nTAIL_MARKER_5000_INTACT`;
+  assert.ok(yamlBase5000.length > 4200 && yamlBase5000.length < 5900);
+
+  // 普通模式（未开“保留当前人设微调”）也要完整读到 5000+ 字母版
+  const normalPrompt = dataPrompt('propose', {
+    request: '帮我按当前模板润色这个人设',
+    refineCurrentPersona: false,
+    currentPersona: { id: 'shen.png', name: '沈栖', description: yamlBase5000 },
+  }, []);
+  assert.ok(normalPrompt.includes('TAIL_MARKER_5000_INTACT'), '普通模式当前人设上限应放宽至 6000 字，不再在 1200 字处截断');
+
+  // 开启“保留当前人设微调”时可完整读到 10000+ 字长母版
+  const longBase10000 = `【超长母版开头】\n${'人物成长经历与细节伏笔段落。'.repeat(700)}\nTAIL_MARKER_10000_INTACT`;
+  assert.ok(longBase10000.length > 9000 && longBase10000.length < 11800);
+  const refinePrompt = dataPrompt('propose', {
+    request: '保留底色微调适配当前古风卡',
+    refineCurrentPersona: true,
+    currentPersona: { id: 'shen.png', name: '沈栖', description: longBase10000 },
+    candidates: [{ id: 'a1', name: '沈栖', title: '微调一版', persona: '候选细则。'.repeat(900) + 'CAND_TAIL_4500_OK' }],
+  }, [{
+    user: '上一轮用户要求。'.repeat(250) + 'USER_MEM_TAIL_OK',
+    assistant: '上一轮回复思路。'.repeat(160) + 'ASST_MEM_TAIL_OK',
+    proposals: [{ name: '沈栖', title: '一版', persona: '旧候选正文。'.repeat(350) + 'HIST_PROP_TAIL_OK' }],
+  }]);
+  assert.ok(refinePrompt.includes('TAIL_MARKER_10000_INTACT'), '微调模式当前人设上限应放宽至 12000 字');
+  assert.ok(refinePrompt.includes('CAND_TAIL_4500_OK'), '多轮追改的候选人设正文上限应放宽至 6000 字');
+  assert.ok(refinePrompt.includes('USER_MEM_TAIL_OK'), '历史用户消息记忆上限应放宽至 2400 字');
+  assert.ok(refinePrompt.includes('ASST_MEM_TAIL_OK'), '历史助手回复记忆上限应放宽至 1800 字');
+  assert.ok(refinePrompt.includes('HIST_PROP_TAIL_OK'), '历史已交付候选摘录上限应放宽至 2400 字');
+});
+
+test('v1.2.8 Milo per-turn delete UI button, continuation placeholder, and tombstone persistence wiring', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createApp } = await import('../ui.js');
+
+  const indexSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  assert.ok(indexSrc.includes('async deleteAssistantTurn('), 'index.js 必须暴露 deleteAssistantTurn 操作');
+  assert.ok(indexSrc.includes('turnsRemoved'), 'index.js 必须在 mergeSharedState 与全局线程合并中处理 turnsRemoved 墓碑防止单删复活');
+
+  const deletedCalls = [];
+  const reports = [];
+  const turn1 = { turnId: 't_keep', at: 1000, user: '第一轮需求', assistant: '第一轮回复', proposals: [{ id: 'p1', name: '林眠', title: '清冷线', persona: '林眠设定正文' }] };
+  const turn2 = { turnId: 't_drop', at: 2000, user: '第二轮微调', assistant: '第二轮不满意的回复', proposals: [{ id: 'p2', name: '林眠', title: '偏题线', persona: '偏题正文' }] };
+
+  const app = createApp({
+    actions: {
+      deleteAssistantTurn: async payload => {
+        deletedCalls.push(payload);
+        return {
+          ok: true,
+          removedId: 't_drop',
+          thread: { id: 'global', target: { scope: 'global', cardKey: '*', chatId: '*' }, turns: [turn1], turnsRemoved: { t_drop: 3000 } },
+          suggestions: turn1.proposals,
+        };
+      },
+    },
+    report: (msg, level) => reports.push({ msg, level }),
+  });
+
+  app.state = {
+    activeTab: 'assistant',
+    target: { cardKey: 'char:demo.png', chatId: 'c1' },
+    current: { persona: { id: 'lin.png', name: '林眠', description: '原设定' }, scope: 'global' },
+    personas: [{ id: 'lin.png', name: '林眠', description: '原设定' }],
+    assistantActiveThreadKey: 'global',
+    assistantThreads: {
+      global: { id: 'global', target: { scope: 'global', cardKey: '*', chatId: '*' }, turns: [turn1, turn2] },
+    },
+  };
+
+  const html = app.assistant();
+  assert.ok(html.includes('data-action="delete-assistant-turn"'), '每轮对话应渲染「删除本轮」操作按钮');
+  assert.ok(html.includes('data-turn-key="t_drop"'), '删除按钮应透传对应轮次的 turnKey');
+  assert.ok(html.includes('第 2 轮'), '每轮对话顶部应显示轮次标号');
+  assert.ok(html.includes('继续和 Milo 聊'), '已有对话时输入框应明确提示可直接打字继续对话');
+
+  const fakeBtn = {
+    dataset: { action: 'delete-assistant-turn', turn: '1', turnKey: 't_drop' },
+    closest: () => fakeBtn,
+  };
+  let rendered = 0;
+  app.render = () => { rendered += 1; };
+  app.root = { contains: node => node === fakeBtn, querySelector: () => null, querySelectorAll: () => [] };
+  await app.onClick({ target: fakeBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(rendered, 1);
+  assert.equal(deletedCalls.length, 1);
+  assert.deepEqual(deletedCalls[0], { turnIndex: 1, turnKey: 't_drop' });
+  assert.equal(app.state.assistantThreads.global.turns.length, 1);
+  assert.equal(app.state.assistantThreads.global.turns[0].turnId, 't_keep');
+  assert.equal(app.state.suggestions[0].title, '清冷线');
+  assert.ok(reports.some(r => r.msg.includes('已删除该轮对话')));
+});
+

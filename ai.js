@@ -490,7 +490,7 @@ function safeCharacter(value) {
   const source = value?.data || value || {};
   return { name: trim(source.name, 240), description: trim(source.description, 1800), personality: trim(source.personality, 1200), scenario: trim(source.scenario, 1200), first_mes: trim(source.first_mes, 900), creator_notes: trim(source.creator_notes, 700) };
 }
-function safePersona(value, maxDescription = 1200) {
+function safePersona(value, maxDescription = 6000) {
   const source = value?.raw || value || {};
   return { name: trim(source.name || value?.name, 240), note: trim(source.title || source.note || value?.title, 300), description: trim(source.description || value?.description, maxDescription) };
 }
@@ -534,7 +534,7 @@ function buildSafeContext(input = {}) {
   const source = input || {};
   const refineCurrentPersona = source.refineCurrentPersona === true;
   const character = source.character ? safeCharacter(source.character) : null;
-  const persona = source.currentPersona ? safePersona(source.currentPersona, refineCurrentPersona ? 3600 : 1200) : null;
+  const persona = source.currentPersona ? safePersona(source.currentPersona, refineCurrentPersona ? 12000 : 6000) : null;
   const worldRequested = source.includeWorld === true || (source.includeWorld === undefined && Boolean(source.worldbook || source.worldBook));
   const chatRequested = source.includeChat === true || (source.includeChat === undefined && Boolean(source.chat));
   const worldbook = worldRequested ? safeWorldbook(source.worldbook || source.worldBook) : '';
@@ -556,9 +556,9 @@ function memoryText(history = []) {
   if (!Array.isArray(history) || !history.length) return '（这是本线程的第一轮，没有旧对话。）';
   return history.slice(-10).map((turn, index) => {
     const proposals = Array.isArray(turn?.proposals) && turn.proposals.length
-      ? '\n已交付候选：\n' + turn.proposals.slice(0, 2).map((p, idx) => `[候选${idx + 1} · ${trim(p?.title || p?.name, 60)}]\n${trim(p?.persona || p?.concept, 750)}`).join('\n')
+      ? '\n已交付候选：\n' + turn.proposals.slice(0, 2).map((p, idx) => `[候选${idx + 1} · ${trim(p?.title || p?.name, 60)}]\n${trim(p?.persona || p?.concept, 2400)}`).join('\n')
       : '';
-    return `第${index + 1}轮\nUSER：${trim(turn?.user, 1100)}\nMILO：${trim(turn?.assistant || turn?.memory, 900)}${proposals}`;
+    return `第${index + 1}轮\nUSER：${trim(turn?.user, 2400)}\nMILO：${trim(turn?.assistant || turn?.memory, 1800)}${proposals}`;
   }).join('\n\n');
 }
 function payload(input = {}) {
@@ -569,7 +569,7 @@ function payload(input = {}) {
     chatExcerpt: safe.chat,
     worldbookExcerpt: safe.worldbook,
     candidates: Array.isArray(input.candidates) && input.candidates.length
-      ? input.candidates.slice(0, 2).map(c => ({ id: c?.id, name: c?.name, title: c?.title, persona: trim(c?.persona, 1400) }))
+      ? input.candidates.slice(0, 2).map(c => ({ id: c?.id, name: c?.name, title: c?.title, persona: trim(c?.persona, 6000) }))
       : undefined,
   };
 }
@@ -630,7 +630,7 @@ ${JSON.stringify(safe, null, 2)}
 
 【本轮玩家输入】
 <PLAYER_REQUEST>
-${trim(input.request, 2400)}
+${trim(input.request, 6000)}
 </PLAYER_REQUEST>
 
 【Milo · 交稿】
