@@ -210,3 +210,28 @@ test('v1.2.0 anti-cliche Milo prompt, built-in & custom persona templates, and v
   assert.ok(promptProse.includes('恶役千金'));
 });
 
+test('v1.2.7 mergeSharedState keeps newly selected Milo assistantTemplateId instead of snapping back to server auto', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  assert.ok(
+    src.includes('assistantTemplateUpdatedAt'),
+    'index.js 必须持久化记录 assistantTemplateUpdatedAt 时间戳',
+  );
+  assert.ok(
+    !src.includes("result.assistantTemplateId = String(local.assistantTemplateId || remote.assistantTemplateId || 'auto')"),
+    'mergeSharedState 严禁将旧基准 local.assistantTemplateId 置于新提交 remote.assistantTemplateId 之前导致保存后回弹至自由适配',
+  );
+
+  // 直接验证 adapter.normalizeState 保留 assistantTemplateUpdatedAt
+  const { createAdapter } = await import('../adapter.js');
+  const adapter = createAdapter({
+    getContext: () => ({ extensionSettings: {}, characters: [] }),
+  });
+  const norm = adapter.normalizeState({
+    assistantTemplateId: 'full-dossier',
+    assistantTemplateUpdatedAt: 1796640800000,
+  });
+  assert.equal(norm.assistantTemplateId, 'full-dossier');
+  assert.equal(norm.assistantTemplateUpdatedAt, 1796640800000);
+});
+

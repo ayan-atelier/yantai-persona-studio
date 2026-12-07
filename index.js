@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.6';
-import { openVersionDialog } from './version-ui.js?v=1.2.6';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.6';
-import { createStorage } from './storage.js?v=1.2.6';
-import * as uiModule from './ui.js?v=1.2.6';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.6';
-import { createSyncClient } from './sync-client.js?v=1.2.6';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.7';
+import { openVersionDialog } from './version-ui.js?v=1.2.7';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.7';
+import { createStorage } from './storage.js?v=1.2.7';
+import * as uiModule from './ui.js?v=1.2.7';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.7';
+import { createSyncClient } from './sync-client.js?v=1.2.7';
 
 (async () => {
   'use strict';
@@ -352,7 +352,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.6';
     // Persona folders belong to the extension organiser rather than the
     // native persona store.  A missing groupId deliberately means “未分类”,
     // so older settings remain compatible without a migration pass.
-    return { version: 3, enabled: true, personaMeta: {}, personaGroups: [], personaTags: [], gallery: [], galleryRemoved: {}, starterGallerySeeded: false, assistantThreads: {}, assistantGlobalClearedAt: 0, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantTemplatesRemoved: {}, assistantVibeChips: null, assistantVibeChipsUpdatedAt: 0, ui: { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] } };
+    return { version: 3, enabled: true, personaMeta: {}, personaGroups: [], personaTags: [], gallery: [], galleryRemoved: {}, starterGallerySeeded: false, assistantThreads: {}, assistantGlobalClearedAt: 0, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplateUpdatedAt: 0, assistantTemplates: [], assistantTemplatesRemoved: {}, assistantVibeChips: null, assistantVibeChipsUpdatedAt: 0, ui: { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] } };
   }
 
   function sharedState(source = state) {
@@ -574,19 +574,29 @@ import { createSyncClient } from './sync-client.js?v=1.2.6';
     }
     result.assistantTemplates = [...mergedTpls.values()].filter(tpl => Number(tplRemoved[tpl.id] || 0) < Number(tpl.updatedAt || 0)).slice(0, 30);
     result.assistantTemplatesRemoved = tplRemoved;
-    result.assistantTemplateId = String(local.assistantTemplateId || remote.assistantTemplateId || 'auto').trim() || 'auto';
+    const remoteTplAt = Number(remote.assistantTemplateUpdatedAt || 0);
+    const localTplAt = Number(local.assistantTemplateUpdatedAt || 0);
+    if (remoteTplAt > 0 || localTplAt > 0) {
+      const pickRemote = remoteTplAt >= localTplAt;
+      result.assistantTemplateId = pickRemote
+        ? (String(remote.assistantTemplateId || local.assistantTemplateId || 'auto').trim() || 'auto')
+        : (String(local.assistantTemplateId || remote.assistantTemplateId || 'auto').trim() || 'auto');
+      result.assistantTemplateUpdatedAt = Math.max(remoteTplAt, localTplAt);
+    } else {
+      result.assistantTemplateId = String(remote.assistantTemplateId || local.assistantTemplateId || 'auto').trim() || 'auto';
+    }
     const localVibeAt = Number(local.assistantVibeChipsUpdatedAt || 0);
     const remoteVibeAt = Number(remote.assistantVibeChipsUpdatedAt || 0);
     if (localVibeAt > 0 || remoteVibeAt > 0) {
-      const pickLocal = localVibeAt >= remoteVibeAt;
-      result.assistantVibeChips = pickLocal
-        ? (Array.isArray(local.assistantVibeChips) ? normalizeVibeChips(local.assistantVibeChips) : null)
-        : (Array.isArray(remote.assistantVibeChips) ? normalizeVibeChips(remote.assistantVibeChips) : null);
+      const pickRemoteVibe = remoteVibeAt >= localVibeAt;
+      result.assistantVibeChips = pickRemoteVibe
+        ? (Array.isArray(remote.assistantVibeChips) ? normalizeVibeChips(remote.assistantVibeChips) : null)
+        : (Array.isArray(local.assistantVibeChips) ? normalizeVibeChips(local.assistantVibeChips) : null);
       result.assistantVibeChipsUpdatedAt = Math.max(localVibeAt, remoteVibeAt);
-    } else if (Array.isArray(local.assistantVibeChips)) {
-      result.assistantVibeChips = normalizeVibeChips(local.assistantVibeChips);
     } else if (Array.isArray(remote.assistantVibeChips)) {
       result.assistantVibeChips = normalizeVibeChips(remote.assistantVibeChips);
+    } else if (Array.isArray(local.assistantVibeChips)) {
+      result.assistantVibeChips = normalizeVibeChips(local.assistantVibeChips);
     }
     const drafts = new Map();
     for (const draft of [...(remote.drafts || []), ...(local.drafts || [])]) if (draft?.id && !drafts.has(String(draft.id))) drafts.set(String(draft.id), draft);
@@ -2169,6 +2179,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.6';
       async setAssistantTemplate(templateId = 'auto') {
         const cleanId = String(templateId || 'auto').trim() || 'auto';
         state.assistantTemplateId = cleanId;
+        state.assistantTemplateUpdatedAt = Date.now();
         await save({ syncGallery: false });
         return cleanId;
       },
@@ -2189,6 +2200,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.6';
           delete state.assistantTemplatesRemoved[id];
         }
         state.assistantTemplateId = id;
+        state.assistantTemplateUpdatedAt = Date.now();
         await save({ syncGallery: false });
         return entry;
       },
@@ -2203,6 +2215,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.6';
         };
         if (state.assistantTemplateId === cleanId) {
           state.assistantTemplateId = 'auto';
+          state.assistantTemplateUpdatedAt = Date.now();
         }
         await save({ syncGallery: false });
         return true;

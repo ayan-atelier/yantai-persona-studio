@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.6",
+  "latest": "1.2.7",
   "releases": [
+    {
+      "version": "1.2.7",
+      "branch": "v1.2.7",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复 Milo「人设助手」切换输出模板（如完整档案 / 精炼要点 / 叙事小传 / 自定义模板）后约半秒自动跳回「自由适配」的 Bug：修正设置合并函数 `mergeSharedState` 中模板字段的优先级顺序并补齐修改时间戳 `assistantTemplateUpdatedAt`，确保每次点选或新建模板后稳定持久化生效、跨设备同步不回弹。"
+    },
     {
       "version": "1.2.6",
       "branch": "v1.2.6",

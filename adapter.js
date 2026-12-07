@@ -2030,6 +2030,7 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     assistantThreads: state?.assistantThreads && typeof state.assistantThreads === 'object' ? state.assistantThreads : {},
     assistantActiveThreadKey: String(state?.assistantActiveThreadKey || ''),
     assistantTemplateId: String(state?.assistantTemplateId || 'auto').trim() || 'auto',
+    assistantTemplateUpdatedAt: Number(state?.assistantTemplateUpdatedAt || 0) || 0,
     assistantTemplates: Array.isArray(state?.assistantTemplates)
       ? state.assistantTemplates
           .filter(t => t && typeof t === 'object' && String(t.id || '').trim() && String(t.name || '').trim() && (String(t.skeleton || '').trim() || String(t.guide || '').trim()))
