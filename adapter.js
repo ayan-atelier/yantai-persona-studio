@@ -1637,6 +1637,191 @@ export async function choosePersonaLorebook(id, context = getStContext(), api = 
   await updateNativePersona(avatarId, { lorebook }, context, api || await nativeApi());
   return { cancelled: false, lorebook };
 }
+/**
+ * 将当前生效人设一键同步到当前对话：
+ * 1. 若尚停留在单人角色卡开场白第 0 楼（尚无任何用户发言），经二次确认后按角色卡原始开场白模板
+ *    用新人设名称刷新第 0 楼的 {{user}}（并同步更新各开场白分支、100% 保留当前选中的 swipe_id）；
+ * 2. 若本对话已有用户历史发言，直接调用酒馆原生 `#sync_name_button`（兜底 `/persona-sync quiet=false`），
+ *    经原生确认框把所有用户发言的发送者名称与头像一键同步为当前人设。
+ */
+export async function syncCurrentPersonaToChat(
+  context = getStContext(),
+  api = null,
+  { confirmDialog = null } = {},
+) {
+  if (!context || typeof context !== 'object') {
+    return { ok: false, reason: 'no_context', message: '当前酒馆上下文不可用。' };
+  }
+
+  await syncActivePersonaUserName(context, api);
+
+  const chat = context.chat;
+  if (!Array.isArray(chat) || chat.length === 0) {
+    return { ok: false, reason: 'no_chat', message: '请先进入一个聊天对话后再同步。' };
+  }
+
+  const native = api || null;
+  const activePersona = readNativePersona(context, native);
+  const scriptMod = cachedScriptModule || null;
+  const activeName = String(
+    activePersona?.name || scriptMod?.name1 || context?.name1 || '',
+  ).trim();
+  const hasUserMessages = chat.some(msg => Boolean(msg && msg.is_user));
+  const isOpeningOnly = Boolean(
+    !hasUserMessages &&
+      !context.groupId &&
+      chat.length === 1 &&
+      chat[0] &&
+      !chat[0].is_user &&
+      !chat[0].is_system,
+  );
+
+  // 情况 1：刚开卡停在第 0 楼开场白（尚无用户发言）-> 刷新开场白里的 {{user}} 并保住当前 swipe_id
+  if (isOpeningOnly) {
+    const char = context.characters?.[context.characterId] || null;
+    const msg0 = chat[0];
+    const swipeId =
+      Number.isInteger(Number(msg0.swipe_id)) && Number(msg0.swipe_id) >= 0
+        ? Number(msg0.swipe_id)
+        : 0;
+    const firstMesRaw = String(char?.first_mes ?? char?.data?.first_mes ?? '');
+    const altList = Array.isArray(char?.data?.alternate_greetings)
+      ? char.data.alternate_greetings
+      : Array.isArray(char?.alternate_greetings)
+        ? char.alternate_greetings
+        : [];
+    const templates = [firstMesRaw, ...altList.map(item => String(item ?? ''))];
+    const rawTemplate = templates[swipeId] || '';
+
+    if (!rawTemplate) {
+      return {
+        ok: false,
+        reason: 'no_template',
+        message: '未读取到角色卡原始开场白模板，且当前对话暂无用户发言可同步。',
+      };
+    }
+
+    const displayName = activeName || '当前人设';
+    const plainPrompt = `当前停在开场白第 0 楼，将按当前人设名称「${displayName}」重新刷新开场白里的 {{user}}（保留当前第 ${swipeId + 1} 条开场白，不改动角色卡原稿）。确认刷新吗？`;
+    const htmlPrompt = `<p>当前停在开场白第 0 楼，将按当前人设名称 <b>${escapeHtmlLite(displayName)}</b> 重新刷新开场白里的 <code>{{user}}</code>。</p><p style="opacity:.82;font-size:.9em;">会完整保留你当前选中的第 <b>${swipeId + 1}</b> 条开场白分支，不会修改角色卡原稿。</p>`;
+    const confirmed =
+      typeof confirmDialog === 'function'
+        ? Boolean(await confirmDialog('刷新开场白 U 名', htmlPrompt, plainPrompt))
+        : await confirmNativePersonaDelete('刷新开场白 U 名', htmlPrompt, plainPrompt, context);
+    if (!confirmed) {
+      return { ok: false, cancelled: true };
+    }
+
+    const liveChar = String(msg0.name ?? char?.name ?? context?.name2 ?? '').trim();
+    const renderTemplate = tpl => {
+      const text = String(tpl ?? '');
+      if (!text) return '';
+      if (typeof context.substituteParams === 'function') {
+        try {
+          return context.substituteParams(text, activeName || undefined, liveChar || undefined);
+        } catch {
+          // fallback below
+        }
+      }
+      return activeName ? text.replace(/\{\{user\}\}/gi, activeName) : text;
+    };
+
+    const renderedActive = renderTemplate(rawTemplate);
+    msg0.mes = renderedActive;
+    if (Array.isArray(msg0.swipes)) {
+      for (let i = 0; i < msg0.swipes.length; i += 1) {
+        if (i < templates.length && templates[i]) {
+          msg0.swipes[i] = renderTemplate(templates[i]);
+        }
+      }
+      if (swipeId < msg0.swipes.length) {
+        msg0.swipes[swipeId] = renderedActive;
+      }
+    }
+    if (msg0.extra && typeof msg0.extra === 'object' && 'display_text' in msg0.extra) {
+      delete msg0.extra.display_text;
+    }
+
+    const loadedScript =
+      cachedScriptModule ||
+      (typeof context?.updateMessageBlock === 'function' ? null : await scriptApi().catch(() => null));
+    const updateBlock = context?.updateMessageBlock || loadedScript?.updateMessageBlock;
+    let renderedByHost = false;
+    if (typeof updateBlock === 'function') {
+      try {
+        updateBlock.call(context, 0, msg0, { rerenderMessage: true });
+        renderedByHost = true;
+      } catch {
+        renderedByHost = false;
+      }
+    }
+
+    const doc = globalThis.document;
+    const mesNode = doc?.querySelector?.('#chat .mes[mesid="0"]') || null;
+    if (mesNode && !renderedByHost) {
+      const textEl = mesNode.querySelector?.('.mes_text');
+      if (textEl) {
+        if (typeof context?.messageFormatting === 'function') {
+          textEl.innerHTML = context.messageFormatting(
+            renderedActive,
+            liveChar,
+            Boolean(msg0.is_system),
+            Boolean(msg0.is_user),
+            0,
+          );
+        } else {
+          textEl.textContent = renderedActive;
+        }
+      }
+    }
+
+    const chatSaver =
+      context?.saveChatConditional ??
+      loadedScript?.saveChatConditional ??
+      context?.saveChat ??
+      loadedScript?.saveChat;
+    if (typeof chatSaver === 'function') {
+      try {
+        await Promise.resolve(chatSaver.call(context));
+      } catch {
+        // ignore
+      }
+    }
+
+    return {
+      ok: true,
+      mode: 'opening',
+      swipeId,
+      name: displayName,
+      message: `已按「${displayName}」刷新开场白中的 U 名（已保留第 ${swipeId + 1} 条开场白）。`,
+    };
+  }
+
+  // 情况 2：对话已有用户历史发言 -> 走酒馆原生同步（带原生二次确认框）
+  if (hasUserMessages) {
+    const syncBtn = globalThis.document?.getElementById?.('sync_name_button') || null;
+    if (syncBtn && typeof syncBtn.click === 'function') {
+      syncBtn.click();
+      return { ok: true, mode: 'messages', via: 'native_button', name: activeName };
+    }
+    const cmdRes = await executeNativeCommand('/persona-sync quiet=false', context);
+    if (cmdRes !== null) {
+      return { ok: true, mode: 'messages', via: 'slash_command', name: activeName };
+    }
+    return {
+      ok: false,
+      reason: 'unavailable',
+      message: '当前环境未找到酒馆原生同步入口，可在输入框手动发送 /persona-sync 完成同步。',
+    };
+  }
+
+  return {
+    ok: false,
+    reason: 'no_user_messages',
+    message: '当前对话里还没有你的历史发言可同步。',
+  };
+}
+
 export async function setNativeBinding(scope, id, context = getStContext(), api = null) {
   return withPreservedOpeningSwipe(async () => {
     const native = api || await nativeApi();
@@ -2070,6 +2255,6 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     renameNativeTransferLabels(true);
     renameNativePersonaHeader(true);
   };
-  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
+  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
 }
 export { nativeApi, normalizeBinding, normalizeChatMessages, worldNamesForContext };

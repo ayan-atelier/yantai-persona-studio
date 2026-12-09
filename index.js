@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.8';
-import { openVersionDialog } from './version-ui.js?v=1.2.8';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.8';
-import { createStorage } from './storage.js?v=1.2.8';
-import * as uiModule from './ui.js?v=1.2.8';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.8';
-import { createSyncClient } from './sync-client.js?v=1.2.8';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.9';
+import { openVersionDialog } from './version-ui.js?v=1.2.9';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.9';
+import { createStorage } from './storage.js?v=1.2.9';
+import * as uiModule from './ui.js?v=1.2.9';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.9';
+import { createSyncClient } from './sync-client.js?v=1.2.9';
 
 (async () => {
   'use strict';
@@ -2050,6 +2050,19 @@ import { createSyncClient } from './sync-client.js?v=1.2.8';
         const ok = await adapter.selectNativePersona(id);
         if (!ok) throw new Error('酒馆没有接受这次人设切换，请刷新人设面板后重试。');
         await refresh();
+      },
+      async syncPersonaToChat() {
+        const res = await adapter.syncPersonaToChat?.();
+        if (!res || res.cancelled) return res;
+        if (!res.ok) {
+          if (res.message) report(res.message, 'info');
+          return res;
+        }
+        if (res.message) {
+          report(res.message, 'success');
+        }
+        await refresh();
+        return res;
       },
       async copyPersona(id) {
         await adapter.duplicatePersona(id);

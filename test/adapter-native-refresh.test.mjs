@@ -28,6 +28,7 @@ import {
   purgeOrphanNativePersonas,
   isPersonaDeletedLocally,
   selectNativePersona,
+  syncCurrentPersonaToChat,
   setNativeBinding,
   withPreservedOpeningSwipe,
 } from '../adapter.js';
@@ -818,6 +819,137 @@ test('binding persona to current chat on opening floor preserves non-zero swipe_
   assert.deepEqual(context.chat[0].swipe_info[2]?.extra, { au: 'palace' }, '保留原 swipe_info 扩展字段');
   assert.deepEqual(swipedEvents, [0], '触发 MESSAGE_SWIPED 保持角色卡开场白联动脚本同步');
   assert.equal(chatSaved, 1);
+});
+
+test('v1.2.9 syncCurrentPersonaToChat: 开场白第0楼刷新{{user}}保住当前分支 + 已有用户发言走原生同步 + UI按钮渲染', async () => {
+  // 1. UI 渲染检查：「当前」页签绑定栏右侧存在「同步到本对话」按钮
+  const ui = createApp({});
+  ui.setLocalUi({ tab: 'current' });
+  ui.update({
+    current: {
+      scope: 'chat',
+      persona: { id: 'p-new.png', name: '沈昭宁', description: '新人设描述' },
+    },
+  });
+  const html = ui.current();
+  assert.match(html, /data-action="sync-chat-persona"/);
+  assert.match(html, /同步到本对话/);
+
+  // 2. 空对话友好提示
+  const emptyRes = await syncCurrentPersonaToChat({ chat: [] });
+  assert.equal(emptyRes.ok, false);
+  assert.equal(emptyRes.reason, 'no_chat');
+
+  // 3. 刚开卡停在第 0 楼（选了第 2 条开场白 swipe_id = 1）：确认后刷新 {{user}} 且保住 swipe_id = 1
+  let savedCount = 0;
+  let updatedFloor = -1;
+  const openingCtx = {
+    characterId: 0,
+    groupId: null,
+    name1: '沈昭宁',
+    name2: '宋仲庭',
+    user_avatar: 'p-new.png',
+    powerUserSettings: {
+      user_avatar: 'p-new.png',
+      personas: { 'p-new.png': '沈昭宁' },
+      persona_descriptions: { 'p-new.png': { description: '新人设', title: '' } },
+    },
+    characters: [
+      {
+        name: '宋仲庭',
+        first_mes: '初见，{{user}}。',
+        data: {
+          alternate_greetings: ['长廊夜雪，{{user}}撑伞而来。', '番外，{{user}}回眸一笑。'],
+        },
+      },
+    ],
+    chat: [
+      {
+        name: '宋仲庭',
+        is_user: false,
+        is_system: false,
+        swipe_id: 1,
+        mes: '长廊夜雪，旧名字撑伞而来。',
+        swipes: ['初见，旧名字。', '长廊夜雪，旧名字撑伞而来。', '番外，旧名字回眸一笑。'],
+        extra: { display_text: '旧缓存' },
+      },
+    ],
+    substituteParams(tpl, u, c) {
+      return String(tpl).replace(/\{\{user\}\}/gi, u || '').replace(/\{\{char\}\}/gi, c || '');
+    },
+    updateMessageBlock(idx) {
+      updatedFloor = idx;
+    },
+    async saveChatConditional() {
+      savedCount += 1;
+    },
+  };
+
+  // 用户点取消时保持原样不动
+  const cancelledRes = await syncCurrentPersonaToChat(openingCtx, null, {
+    confirmDialog: async () => false,
+  });
+  assert.equal(cancelledRes.cancelled, true);
+  assert.equal(openingCtx.chat[0].mes, '长廊夜雪，旧名字撑伞而来。');
+
+  // 用户点确认后刷新当前开场白与各分支，并保住 swipe_id = 1
+  const openingRes = await syncCurrentPersonaToChat(openingCtx, null, {
+    confirmDialog: async () => true,
+  });
+  assert.equal(openingRes.ok, true);
+  assert.equal(openingRes.mode, 'opening');
+  assert.equal(openingCtx.chat[0].swipe_id, 1);
+  assert.equal(openingCtx.chat[0].mes, '长廊夜雪，沈昭宁撑伞而来。');
+  assert.deepEqual(openingCtx.chat[0].swipes, [
+    '初见，沈昭宁。',
+    '长廊夜雪，沈昭宁撑伞而来。',
+    '番外，沈昭宁回眸一笑。',
+  ]);
+  assert.equal('display_text' in openingCtx.chat[0].extra, false);
+  assert.equal(updatedFloor, 0);
+  assert.equal(savedCount, 1);
+
+  // 4. 已有用户发言时优先点击原生 #sync_name_button，否则兜底执行 /persona-sync quiet=false
+  const prevDoc = globalThis.document;
+  try {
+    let nativeBtnClicked = 0;
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'sync_name_button') {
+          return { click() { nativeBtnClicked += 1; } };
+        }
+        return null;
+      },
+    };
+    const midChatCtx = {
+      name1: '沈昭宁',
+      user_avatar: 'p-new.png',
+      powerUserSettings: { user_avatar: 'p-new.png', personas: { 'p-new.png': '沈昭宁' } },
+      chat: [
+        { name: '宋仲庭', is_user: false, mes: '你好。' },
+        { name: '旧名字', is_user: true, mes: '我来了。' },
+      ],
+    };
+    const btnRes = await syncCurrentPersonaToChat(midChatCtx);
+    assert.equal(btnRes.ok, true);
+    assert.equal(btnRes.mode, 'messages');
+    assert.equal(btnRes.via, 'native_button');
+    assert.equal(nativeBtnClicked, 1);
+
+    // 无 DOM 按钮时回退 /persona-sync quiet=false
+    globalThis.document = { getElementById: () => null };
+    const ranCmds = [];
+    midChatCtx.executeSlashCommands = async cmd => {
+      ranCmds.push(cmd);
+      return '';
+    };
+    const cmdRes = await syncCurrentPersonaToChat(midChatCtx);
+    assert.equal(cmdRes.ok, true);
+    assert.equal(cmdRes.via, 'slash_command');
+    assert.deepEqual(ranCmds, ['/persona-sync quiet=false']);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
 
 
