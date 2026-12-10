@@ -69,7 +69,7 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -907,6 +907,9 @@ class App {
     const busyNotice = (this.state.aiBusy && !this.state.aiStreaming)
       ? '<div class="ytps-ai-thinking"><span></span><span></span><span></span><em>Milo 正在看剧本…</em></div>'
       : '';
+    const errorNotice = (!this.state.aiBusy && this.state.aiError)
+      ? '<div class="ytps-ai-error-banner" role="alert"><i class="fa-solid fa-circle-exclamation"></i><span>' + esc(this.state.aiError) + '</span><button type="button" class="ytps-icon-btn" data-action="dismiss-ai-error" title="关闭提示"><i class="fa-solid fa-xmark"></i></button></div>'
+      : '';
     const primaryActionBtn = this.state.aiBusy
       ? '<button class="ytps-btn ytps-danger ytps-ai-send" data-action="assistant-stop"><i class="fa-solid fa-stop"></i> 停止</button>'
       : '<button class="ytps-btn ytps-primary ytps-ai-send" data-action="assistant-send"><i class="fa-solid fa-paper-plane"></i> 发送</button>';
@@ -1038,7 +1041,7 @@ class App {
         auxBadgeHtml = '<span class="ytps-ai-aux-pill" title="' + esc(auxInfo.detailLabel || '已接入 SillyTavern 伴侣副 API 通道') + '">' + esc(short(auxLabel, 26)) + '</span>';
       }
     } catch (_) { /* ignore */ }
-    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span>' + auxBadgeHtml + '<button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">和 Milo 聊聊你想带进故事的人设感觉，支持自由切换输出模板或保存你的专属骨架，定稿后一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label></div>' + tplBarHtml + refineBarHtml + history + busyNotice + '<div class="ytps-ai-composer">' + vibeBarHtml + '<textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button>' + primaryActionBtn + '</div></div></section></div>';
+    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span>' + auxBadgeHtml + '<button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">和 Milo 聊聊你想带进故事的人设感觉，支持自由切换输出模板或保存你的专属骨架，定稿后一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label></div>' + tplBarHtml + refineBarHtml + history + busyNotice + errorNotice + '<div class="ytps-ai-composer">' + vibeBarHtml + '<textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button>' + primaryActionBtn + '</div></div></section></div>';
   }
   async onClick(event) {
     const el = event.target.closest('[data-action]');
@@ -1560,8 +1563,9 @@ class App {
       this.options.report?.('已恢复默认灵感标签。', 'info');
       return;
     }
-    if (action === 'new-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.aiPrompt = ''; this.state.suggestions = []; const thread = await this.call('newAssistantThread'); if (thread?.activeThreadKey) this.state.assistantActiveThreadKey = thread.activeThreadKey; this.state.aiSessionFresh = false; this.render(); return; }
-    if (action === 'clear-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiBusy = false; this.state.suggestions = []; this.state.aiPrompt = ''; const cleared = await this.call('clearAssistantThread'); if (cleared?.id) this.state.assistantActiveThreadKey = cleared.id; this.state.aiSessionFresh = false; this.render(); return; }
+    if (action === 'dismiss-ai-error') { this.state.aiError = ''; this.render(); return; }
+    if (action === 'new-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiError = ''; this.state.aiBusy = false; this.state.aiPrompt = ''; this.state.suggestions = []; const thread = await this.call('newAssistantThread'); if (thread?.activeThreadKey) this.state.assistantActiveThreadKey = thread.activeThreadKey; this.state.aiSessionFresh = false; this.render(); return; }
+    if (action === 'clear-assistant') { this.state.aiSessionFresh = true; this.state.aiStreaming = null; this.state.aiError = ''; this.state.aiBusy = false; this.state.suggestions = []; this.state.aiPrompt = ''; const cleared = await this.call('clearAssistantThread'); if (cleared?.id) this.state.assistantActiveThreadKey = cleared.id; this.state.aiSessionFresh = false; this.render(); return; }
     if (action === 'delete-assistant-turn') {
       if (this.state.aiBusy) return;
       const turnIndex = Number(el.dataset.turn);
@@ -1595,6 +1599,7 @@ class App {
       const hasHistory = this.assistantTurns().length > 0;
       const mode = hasHistory ? 'auto' : 'propose';
       this.state.aiBusy = true;
+      this.state.aiError = '';
       this.state.aiPrompt = '';
       this.state.aiStreaming = { user: request, reply: '', candidates: [], mode };
       this.render();
@@ -1617,9 +1622,38 @@ class App {
           this.options.report?.('本次接口中途断开，已为你保留并整理已接收到的内容。', 'warning');
         }
       } catch (error) {
-        if (!this.state.aiPrompt) this.state.aiPrompt = request;
-        if (error?.name !== 'AbortError') {
-          this.options.report?.(error.message || String(error), 'error');
+        const streamed = this.state.aiStreaming;
+        const hasStreamedContent = Boolean(
+          error?.name !== 'AbortError'
+          && streamed
+          && (String(streamed.reply || '').trim().length > 16 || (Array.isArray(streamed.candidates) && streamed.candidates.length > 0)),
+        );
+        let rescued = false;
+        if (hasStreamedContent && typeof this.options.actions?.rescueStreamedTurn === 'function') {
+          try {
+            const saved = await this.call('rescueStreamedTurn', {
+              request,
+              reply: streamed.reply || '',
+              candidates: streamed.candidates || [],
+              mode: streamed.mode || mode,
+              refineCurrentPersona,
+            });
+            if (saved?.ok) {
+              rescued = true;
+              if (Array.isArray(saved.candidates) && saved.candidates.length) {
+                this.state.suggestions = saved.candidates.slice(0, 2);
+              }
+              this.options.report?.('接口在收尾阶段意外中断，已为你自动抢救并保留已生成的全部内容。', 'warning');
+            }
+          } catch (_) { /* fall through to normal error display */ }
+        }
+        if (!rescued) {
+          if (!this.state.aiPrompt) this.state.aiPrompt = request;
+          if (error?.name !== 'AbortError') {
+            const errMsg = error?.message || String(error);
+            this.state.aiError = errMsg;
+            this.options.report?.(errMsg, 'error');
+          }
         }
       }
       this.state.aiStreaming = null;

@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.9",
+  "latest": "1.2.10",
   "releases": [
+    {
+      "version": "1.2.10",
+      "branch": "v1.2.10",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复 Milo「人设助手」搭配 SillyTavern 伴侣副 API 通道（如 4A 等中转节点）时，流式吐字过程正常可见、但吐完瞬间被尾部异常清空退回空白页且原需求重填输入框的问题：① 副通道返回流式尾段异常但已收到有效 JSON/文本时自动抢救保留并透传中断标记；② UI 层兜底增加 `rescueStreamedTurn`，只要流式已成功吐出正文或候选人设，即使接口收尾抛错也会原地保存为本轮对话绝不白跑；③ 真正失败时在 Milo 面板内直接展示清晰错误提示条，不再仅靠易被遮挡的右下角弹窗。"
+    },
     {
       "version": "1.2.9",
       "branch": "v1.2.9",

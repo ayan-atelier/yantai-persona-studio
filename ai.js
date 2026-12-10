@@ -766,13 +766,21 @@ async function tryStMateAuxCompletion({ systemPrompt, userPrompt, signal, stream
   }
 
   if (!res?.ok) {
+    const fallbackRaw = String(res?.cleanText || res?.rawText || '').trim();
+    if (fallbackRaw.length > 24 && /"(?:mode|reply|candidates)"\s*:/.test(fallbackRaw)) {
+      return {
+        text: fallbackRaw,
+        kind: 'st-mate-aux',
+        streamInterrupted: true,
+      };
+    }
     throw new Error(res?.message || 'SillyTavern 伴侣副 API 通道请求失败，请检查副通道站子与模型配置');
   }
 
   return {
     text: String(res.cleanText || res.rawText || ''),
     kind: 'st-mate-aux',
-    streamInterrupted: false,
+    streamInterrupted: Boolean(res.streamInterrupted),
   };
 }
 

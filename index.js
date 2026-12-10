@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.9';
-import { openVersionDialog } from './version-ui.js?v=1.2.9';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.9';
-import { createStorage } from './storage.js?v=1.2.9';
-import * as uiModule from './ui.js?v=1.2.9';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.9';
-import { createSyncClient } from './sync-client.js?v=1.2.9';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.10';
+import { openVersionDialog } from './version-ui.js?v=1.2.10';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.10';
+import { createStorage } from './storage.js?v=1.2.10';
+import * as uiModule from './ui.js?v=1.2.10';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.10';
+import { createSyncClient } from './sync-client.js?v=1.2.10';
 
 (async () => {
   'use strict';
@@ -2234,6 +2234,18 @@ import { createSyncClient } from './sync-client.js?v=1.2.9';
         if (result?.draft) state.drafts = [{ ...result.draft, targetKey: targetKey(destination.target), target: { cardKey: destination.target.cardKey || 'no-card', legacyCardKey: destination.target.legacyCardKey || '', chatId: destination.target.chatId || 'no-chat' } }, ...state.drafts].slice(0, 20);
         await save({ syncGallery: false });
         return result;
+      },
+      async rescueStreamedTurn({ request = '', reply = '', candidates = [], mode = 'propose', refineCurrentPersona = false } = {}) {
+        const cleanReq = String(request || '').trim();
+        const cleanReply = String(reply || '').trim();
+        const cleanCandidates = Array.isArray(candidates) ? candidates.filter(c => c && (c.persona || c.title || c.concept)) : [];
+        if (!cleanReq || (!cleanReply && !cleanCandidates.length)) return { ok: false };
+        const target = activeTarget();
+        const thread = activeAssistantThread(target);
+        const refineSourceId = refineCurrentPersona === true ? String(resolved()?.persona?.id || '').trim() : '';
+        appendAssistantTurn(thread, cleanReq, { mode, reply: cleanReply, candidates: cleanCandidates }, { refineSourceId });
+        await save({ syncGallery: false });
+        return { ok: true, candidates: cleanCandidates };
       },
       async setAssistantTemplate(templateId = 'auto') {
         const cleanId = String(templateId || 'auto').trim() || 'auto';

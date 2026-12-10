@@ -331,3 +331,93 @@ test('v1.2.8 Milo per-turn delete UI button, continuation placeholder, and tombs
   assert.ok(reports.some(r => r.msg.includes('已删除该轮对话')));
 });
 
+test('v1.2.10 Milo salvages aux rawText/streamed turns on tail failure and surfaces inline error banner', async () => {
+  const { createApp } = await import('../ui.js');
+  const ST_MATE_KEY = Symbol.for('yantai.control.registry.v1');
+
+  // 1) tryStMateAuxCompletion 在副通道返回 ok:false 但 rawText 已含完整人设 JSON 时应抢救保留
+  const fakeRootSalvage = {
+    [ST_MATE_KEY]: {
+      modules: new Map([
+        ['st-mate', {
+          inspectAuxChannel: () => ({ available: true, channelType: 'aux', mode: 'station', model: 'claude-4a' }),
+          requestAuxCompletion: async () => ({
+            ok: false,
+            aborted: false,
+            rawText: '<think>推演...\n{"mode":"propose","reply":"整理好了","candidates":[{"name":"周叙","persona":"完整档案内容超过二十字"}]}',
+            cleanText: '',
+            message: '副通道返回了空内容',
+          }),
+        }],
+      ]),
+    },
+  };
+  const rescued = await tryStMateAuxCompletion({ systemPrompt: 's', userPrompt: 'u', root: fakeRootSalvage });
+  assert.ok(rescued && rescued.kind === 'st-mate-aux');
+  assert.equal(rescued.streamInterrupted, true);
+  assert.ok(rescued.text.includes('"周叙"'));
+
+  // 2) ui.js：若流式吐字后尾段仍抛错，优先调用 rescueStreamedTurn 保住已生成内容而不退回空白页
+  const rescuedPayloads = [];
+  const reports = [];
+  const app = createApp({
+    actions: {
+      createDraft: async ({ onStream }) => {
+        onStream?.({
+          mode: 'propose',
+          reply: '已经流式吐出完整说明与候选人设了',
+          candidates: [{ id: 'a1', name: '沈言', title: '冷静版', persona: '沈言完整人设正文内容' }],
+        });
+        throw new Error('副通道尾部连接异常');
+      },
+      rescueStreamedTurn: async payload => {
+        rescuedPayloads.push(payload);
+        return { ok: true, candidates: payload.candidates };
+      },
+    },
+    report: (msg, level) => reports.push({ msg, level }),
+  });
+  app.state = {
+    activeTab: 'assistant',
+    aiPrompt: '帮我写一个清冷一点的人设',
+    target: { cardKey: 'char:test.png', chatId: 'c1' },
+    current: {},
+    assistantActiveThreadKey: 'milo-global',
+    assistantThreads: { milo_global: { id: 'milo-global', turns: [] } },
+  };
+  app.render = () => {};
+  app.updateStreamingDom = () => {};
+  const sendBtn = { dataset: { action: 'assistant-send' }, closest: () => sendBtn };
+  app.root = { contains: n => n === sendBtn, querySelector: () => null, querySelectorAll: () => [] };
+
+  await app.onClick({ target: sendBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(rescuedPayloads.length, 1, '流式已吐出有效内容后若尾段报错，应调用 rescueStreamedTurn 自动抢救');
+  assert.equal(rescuedPayloads[0].candidates[0].name, '沈言');
+  assert.equal(app.state.aiPrompt, '', '成功抢救后不应把旧需求重新塞回输入框');
+  assert.equal(app.state.aiError, '', '成功抢救后不显示红框失败条');
+
+  // 3) 若尚未吐出任何有效内容即失败，应在面板内展示可见错误条并恢复输入
+  const failApp = createApp({
+    actions: {
+      createDraft: async () => { throw new Error('副通道鉴权未通过 (HTTP 401)'); },
+    },
+    report: () => {},
+  });
+  failApp.state = {
+    activeTab: 'assistant',
+    aiPrompt: '测试失败提示',
+    target: { cardKey: 'char:test.png', chatId: 'c1' },
+    current: {},
+    assistantActiveThreadKey: 'milo-global',
+    assistantThreads: {},
+  };
+  failApp.render = () => {};
+  const failBtn = { dataset: { action: 'assistant-send' }, closest: () => failBtn };
+  failApp.root = { contains: n => n === failBtn, querySelector: () => null, querySelectorAll: () => [] };
+  await failApp.onClick({ target: failBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(failApp.state.aiPrompt, '测试失败提示');
+  assert.ok(failApp.state.aiError.includes('401'));
+  assert.ok(failApp.assistant().includes('ytps-ai-error-banner'), '失败时必须在 Milo 面板内直接渲染可见错误提示条');
+});
+
+
