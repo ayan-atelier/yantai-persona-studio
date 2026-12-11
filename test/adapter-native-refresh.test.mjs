@@ -952,4 +952,102 @@ test('v1.2.9 syncCurrentPersonaToChat: 开场白第0楼刷新{{user}}保住当�
   }
 });
 
+test('v1.2.11 syncCurrentPersonaToChat: 角色卡绑定新人设但底层 user_avatar 仍滞留旧人设时先对齐底层与 name1 再刷开场白与正则状态栏', async () => {
+  const emitted = [];
+  let selectedAvatar = '';
+  let renderedStatusBarName = '';
+  let promptShown = '';
+
+  const driftedCtx = {
+    characterId: 0,
+    groupId: null,
+    name1: '清砚',
+    name2: '裴度',
+    user_avatar: 'old-qingyan.png',
+    powerUserSettings: {
+      user_avatar: 'old-qingyan.png',
+      personas: {
+        'old-qingyan.png': '清砚',
+        'new-peizhimiao.png': '裴知妙',
+      },
+      persona_descriptions: {
+        'old-qingyan.png': { description: '旧人设', title: '', connections: [] },
+        'new-peizhimiao.png': {
+          description: '新人设',
+          title: '娇气亲妹',
+          connections: [{ type: 'character', id: '裴度.png' }],
+        },
+      },
+    },
+    characters: [
+      {
+        name: '裴度',
+        avatar: '裴度.png',
+        first_mes: '导览页',
+        data: {
+          alternate_greetings: ['人物：裴度、{{user}}（分支二）', '人物：裴度、{{user}}（分支三）'],
+        },
+      },
+    ],
+    chat: [
+      {
+        name: '裴度',
+        is_user: false,
+        is_system: false,
+        swipe_id: 2,
+        mes: '人物：裴度、清砚（分支三）',
+        swipes: ['导览页', '人物：裴度、清砚（分支二）', '人物：裴度、清砚（分支三）'],
+        extra: {},
+      },
+    ],
+    setUserAvatar(id) {
+      selectedAvatar = id;
+      this.user_avatar = id;
+      this.powerUserSettings.user_avatar = id;
+      this.name1 = this.powerUserSettings.personas[id];
+    },
+    setUserName(val) {
+      this.name1 = val;
+    },
+    substituteParams(tpl, u, c) {
+      return String(tpl).replace(/\{\{user\}\}/gi, u || this.name1).replace(/\{\{char\}\}/gi, c || this.name2);
+    },
+    updateMessageBlock(_idx, msg) {
+      // 模拟卡片正则 05A 在渲染期间读取酒馆实时 name1
+      renderedStatusBarName = this.substituteParams('PERSPECTIVE // 02 | {{user}}', undefined, msg.name);
+    },
+    eventTypes: {
+      MESSAGE_UPDATED: 'message_updated',
+      CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+    },
+    eventSource: {
+      async emit(ev, payload) {
+        emitted.push([ev, payload]);
+      },
+    },
+    async saveChatConditional() {},
+  };
+
+  // 即使不显式传 personaId，也应优先识别角色卡绑定的「裴知妙」，而不是滞留在底层的「清砚」
+  const res = await syncCurrentPersonaToChat(driftedCtx, null, {
+    confirmDialog: async (_title, _html, plain) => {
+      promptShown = plain;
+      return true;
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.name, '裴知妙');
+  assert.match(promptShown, /裴知妙/, '确认弹窗必须展示当前生效绑定人设名「裴知妙」而非旧的「清砚」');
+  assert.equal(selectedAvatar, 'new-peizhimiao.png', '确认后必须先把酒馆底层 user_avatar 切到绑定人设');
+  assert.equal(driftedCtx.name1, '裴知妙', '确认后酒馆实时 name1 必须同步为「裴知妙」');
+  assert.equal(driftedCtx.chat[0].swipe_id, 2, '必须保住当前选中的开场白分支');
+  assert.equal(driftedCtx.chat[0].mes, '人物：裴度、裴知妙（分支三）');
+  assert.equal(renderedStatusBarName, 'PERSPECTIVE // 02 | 裴知妙', '卡片状态栏正则必须以新人设名重绘');
+  assert.deepEqual(emitted, [
+    ['message_updated', 0],
+    ['character_message_rendered', 0],
+  ]);
+});
+
 

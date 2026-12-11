@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.10';
-import { openVersionDialog } from './version-ui.js?v=1.2.10';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.10';
-import { createStorage } from './storage.js?v=1.2.10';
-import * as uiModule from './ui.js?v=1.2.10';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.10';
-import { createSyncClient } from './sync-client.js?v=1.2.10';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.11';
+import { openVersionDialog } from './version-ui.js?v=1.2.11';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.11';
+import { createStorage } from './storage.js?v=1.2.11';
+import * as uiModule from './ui.js?v=1.2.11';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.11';
+import { createSyncClient } from './sync-client.js?v=1.2.11';
 
 (async () => {
   'use strict';
@@ -2052,7 +2052,12 @@ import { createSyncClient } from './sync-client.js?v=1.2.10';
         await refresh();
       },
       async syncPersonaToChat() {
-        const res = await adapter.syncPersonaToChat?.();
+        const current = resolved();
+        const targetPersona = current?.persona || null;
+        const res = await adapter.syncPersonaToChat?.({
+          personaId: targetPersona?.id || '',
+          personaName: targetPersona?.name || '',
+        });
         if (!res || res.cancelled) return res;
         if (!res.ok) {
           if (res.message) report(res.message, 'info');

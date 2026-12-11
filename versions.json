@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.10",
+  "latest": "1.2.11",
   "releases": [
+    {
+      "version": "1.2.11",
+      "branch": "v1.2.11",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复点击「当前」页签「同步到本对话」时，若角色卡已绑定新人设但酒馆底层 `user_avatar` / 全局 `name1` 仍停留在旧人设，会导致开场白正文与卡片状态栏正则里的 `{{user}}` 仍按旧名字刷新、看似没有变化的问题：① 点击「同步到本对话」优先以卡片当前展示/绑定的生效人设为目标，确认后自动将酒馆底层激活人设与全局 `name1` 先对齐为该人设（并保留当前开场白分支不跳回第 1 条），再重绘第 0 楼正文与正则状态栏；② 刷新第 0 楼后补发 `MESSAGE_UPDATED` 与 `CHARACTER_MESSAGE_RENDERED` 事件，确保酒馆助手前端状态栏与卡片正则同步立刻更新。"
+    },
     {
       "version": "1.2.10",
       "branch": "v1.2.10",

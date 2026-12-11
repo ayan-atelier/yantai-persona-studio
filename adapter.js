@@ -1647,13 +1647,11 @@ export async function choosePersonaLorebook(id, context = getStContext(), api = 
 export async function syncCurrentPersonaToChat(
   context = getStContext(),
   api = null,
-  { confirmDialog = null } = {},
+  { confirmDialog = null, personaId = '', personaName = '' } = {},
 ) {
   if (!context || typeof context !== 'object') {
     return { ok: false, reason: 'no_context', message: '当前酒馆上下文不可用。' };
   }
-
-  await syncActivePersonaUserName(context, api);
 
   const chat = context.chat;
   if (!Array.isArray(chat) || chat.length === 0) {
@@ -1661,11 +1659,32 @@ export async function syncCurrentPersonaToChat(
   }
 
   const native = api || null;
-  const activePersona = readNativePersona(context, native);
+  const allPersonas = listNativePersonas(context, native);
+  const liveCurrentId = String(currentNativeId(context, native) || '').trim();
+  const effectiveBinding = getEffectivePersonaBinding(context);
+  const boundId = String(effectiveBinding?.personaId || '').trim();
+  const explicitId = String(personaId || '').trim();
+  const targetId = explicitId || boundId || liveCurrentId;
+  const targetRecord =
+    (targetId && allPersonas.find(item => String(item.id) === targetId)) ||
+    readNativePersona(context, native);
   const scriptMod = cachedScriptModule || null;
   const activeName = String(
-    activePersona?.name || scriptMod?.name1 || context?.name1 || '',
+    personaName ||
+      targetRecord?.name ||
+      scriptMod?.name1 ||
+      context?.name1 ||
+      '',
   ).trim();
+
+  async function ensureHostPersonaAligned() {
+    const currentIdNow = String(currentNativeId(context, native) || '').trim();
+    if (targetId && currentIdNow !== targetId) {
+      await selectNativePersona(targetId, context, native);
+    }
+    await syncActivePersonaUserName(context, native, activeName);
+  }
+
   const hasUserMessages = chat.some(msg => Boolean(msg && msg.is_user));
   const isOpeningOnly = Boolean(
     !hasUserMessages &&
@@ -1712,7 +1731,12 @@ export async function syncCurrentPersonaToChat(
       return { ok: false, cancelled: true };
     }
 
-    const liveChar = String(msg0.name ?? char?.name ?? context?.name2 ?? '').trim();
+    // 确认后先将酒馆底层激活人设与全局 name1 对齐到面板显示的生效人设，
+    // 确保下方 updateMessageBlock 触发卡片正则/前端状态栏渲染时读取到的是新人设名而非旧的 user_avatar。
+    await ensureHostPersonaAligned();
+
+    const liveMsg0 = (Array.isArray(context.chat) && context.chat[0]) || msg0;
+    const liveChar = String(liveMsg0.name ?? char?.name ?? context?.name2 ?? '').trim();
     const renderTemplate = tpl => {
       const text = String(tpl ?? '');
       if (!text) return '';
@@ -1727,19 +1751,20 @@ export async function syncCurrentPersonaToChat(
     };
 
     const renderedActive = renderTemplate(rawTemplate);
-    msg0.mes = renderedActive;
-    if (Array.isArray(msg0.swipes)) {
-      for (let i = 0; i < msg0.swipes.length; i += 1) {
+    liveMsg0.swipe_id = swipeId;
+    liveMsg0.mes = renderedActive;
+    if (Array.isArray(liveMsg0.swipes)) {
+      for (let i = 0; i < liveMsg0.swipes.length; i += 1) {
         if (i < templates.length && templates[i]) {
-          msg0.swipes[i] = renderTemplate(templates[i]);
+          liveMsg0.swipes[i] = renderTemplate(templates[i]);
         }
       }
-      if (swipeId < msg0.swipes.length) {
-        msg0.swipes[swipeId] = renderedActive;
+      if (swipeId < liveMsg0.swipes.length) {
+        liveMsg0.swipes[swipeId] = renderedActive;
       }
     }
-    if (msg0.extra && typeof msg0.extra === 'object' && 'display_text' in msg0.extra) {
-      delete msg0.extra.display_text;
+    if (liveMsg0.extra && typeof liveMsg0.extra === 'object' && 'display_text' in liveMsg0.extra) {
+      delete liveMsg0.extra.display_text;
     }
 
     const loadedScript =
@@ -1749,7 +1774,7 @@ export async function syncCurrentPersonaToChat(
     let renderedByHost = false;
     if (typeof updateBlock === 'function') {
       try {
-        updateBlock.call(context, 0, msg0, { rerenderMessage: true });
+        updateBlock.call(context, 0, liveMsg0, { rerenderMessage: true });
         renderedByHost = true;
       } catch {
         renderedByHost = false;
@@ -1765,8 +1790,8 @@ export async function syncCurrentPersonaToChat(
           textEl.innerHTML = context.messageFormatting(
             renderedActive,
             liveChar,
-            Boolean(msg0.is_system),
-            Boolean(msg0.is_user),
+            Boolean(liveMsg0.is_system),
+            Boolean(liveMsg0.is_user),
             0,
           );
         } else {
@@ -1774,6 +1799,9 @@ export async function syncCurrentPersonaToChat(
         }
       }
     }
+
+    await emitNativeEvent(context, 'MESSAGE_UPDATED', 0);
+    await emitNativeEvent(context, 'CHARACTER_MESSAGE_RENDERED', 0);
 
     const chatSaver =
       context?.saveChatConditional ??
@@ -1797,8 +1825,9 @@ export async function syncCurrentPersonaToChat(
     };
   }
 
-  // 情况 2：对话已有用户历史发言 -> 走酒馆原生同步（带原生二次确认框）
+  // 情况 2：对话已有用户历史发言 -> 先对齐酒馆底层激活人设，再走酒馆原生同步（带原生二次确认框）
   if (hasUserMessages) {
+    await ensureHostPersonaAligned();
     const syncBtn = globalThis.document?.getElementById?.('sync_name_button') || null;
     if (syncBtn && typeof syncBtn.click === 'function') {
       syncBtn.click();
