@@ -4,13 +4,13 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.11';
-import { openVersionDialog } from './version-ui.js?v=1.2.11';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.11';
-import { createStorage } from './storage.js?v=1.2.11';
-import * as uiModule from './ui.js?v=1.2.11';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.11';
-import { createSyncClient } from './sync-client.js?v=1.2.11';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.12';
+import { openVersionDialog } from './version-ui.js?v=1.2.12';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.12';
+import { createStorage } from './storage.js?v=1.2.12';
+import * as uiModule from './ui.js?v=1.2.12';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.12';
+import { createSyncClient } from './sync-client.js?v=1.2.12';
 
 (async () => {
   'use strict';
@@ -181,6 +181,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.11';
         };
       },
       open(options = {}) { return open(options); },
+      openNative() { return openNative(); },
       async setEnabled(value) {
         state.enabled = Boolean(value);
         writeLocalSettings({ enabled: state.enabled });
@@ -1780,6 +1781,21 @@ import { createSyncClient } from './sync-client.js?v=1.2.11';
     editMode = false;
     adapter.setNativeTakeover(true);
     await refresh();
+  }
+
+  async function openNative() {
+    if (!initialized) await initialize();
+    lastNativeOpen = false;
+    editMode = true;
+    app?.close();
+    adapter?.setNativeTakeover?.(false);
+    adapter?.setNativeEditMode?.(true);
+    const nativePanel = await adapter.openNativePersonaPanel();
+    lastNativeOpen = Boolean(adapter?.isNativePersonaPanelOpen?.());
+    app?.close();
+    adapter?.setNativeTakeover?.(false);
+    adapter?.setNativeEditMode?.(true);
+    return Boolean(nativePanel);
   }
 
   async function syncNativeDrawer() {

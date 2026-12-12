@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.11",
+  "latest": "1.2.12",
   "releases": [
+    {
+      "version": "1.2.12",
+      "branch": "v1.2.12",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "暴露控制句柄 `openNative()` 接口，支持从 SillyTavern 伴侣「原生面板 → 人设 · 进入原版 ›」一键临时直达酒馆原版人设抽屉，关闭后自动回到人设馆，不误关接管开关。"
+    },
     {
       "version": "1.2.11",
       "branch": "v1.2.11",
