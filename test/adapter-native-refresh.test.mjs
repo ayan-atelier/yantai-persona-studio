@@ -1128,4 +1128,28 @@ test('uploadNativeAvatar v1.2.13: materializes IndexedDB-like Blob into fresh Fi
   }
 });
 
+test('gallery view v1.2.14: renders rename pencil button, inline rename form, and selected-bar rename action', () => {
+  const ui = createApp({});
+  ui.setLocalUi({ tab: 'gallery', gallerySheet: 'avatars', selectedAssetId: 'asset-long', editingPersonaId: 'p1.png' });
+  ui.update({
+    personas: [{ id: 'p1.png', name: '林以青', description: '主角', avatarRef: '/User Avatars/p1.png' }],
+    current: { scope: 'global', persona: { id: 'p1.png', name: '林以青', description: '主角', avatarRef: '/User Avatars/p1.png' } },
+    state: {
+      gallery: [
+        { id: 'asset-long', name: 'com.xingin.xhs_202611116002305.jpg', kind: 'avatar', remoteUrl: '/user/images/ytps-xhs.jpg' },
+      ],
+      nativeGallery: [],
+    },
+  });
+  const html = ui.gallery();
+  assert.match(html, /data-action="start-rename-asset"/, '图库卡片和顶部已选条应提供给图片改名入口');
+  assert.match(html, /ytps-asset-name-row/, '图片标题应放在可裁剪省略的标题行容器内');
+
+  ui.state.renamingAssetId = 'asset-long';
+  ui.state.renamingAssetDraft = '林以青古风白衣';
+  const editingHtml = ui.gallery();
+  assert.match(editingHtml, /ytps-asset-rename-input/, '进入改名状态后应渲染内联改名输入框');
+  assert.match(editingHtml, /data-action="save-rename-asset"/, '应提供保存改名按钮');
+});
+
 

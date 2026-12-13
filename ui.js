@@ -69,7 +69,7 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -587,7 +587,10 @@ class App {
       ? '<button class="ytps-btn ytps-primary" data-action="upload-gallery-avatar" data-id="' + esc(selected.id) + '"><i class="fa-solid fa-crop-simple"></i> ' + applyLabel + '</button>'
       : '';
     const backLabel = galleryTargetId ? '取消并返回编辑' : '返回新建 / 编辑';
-    const selectedBar = selected && sheet === 'avatars' ? '<div class="ytps-gallery-selection"><span><i class="fa-solid fa-check"></i> 已选：' + esc(selected.name || '这张图片') + '</span>' + (galleryTargetId
+    const selectedRenameBtn = selected && selected.source !== 'native'
+      ? '<button class="ytps-btn ytps-quiet ytps-gallery-sel-rename" data-action="start-rename-asset" data-id="' + esc(selected.id) + '" title="修改图片显示名称"><i class="fa-solid fa-pen"></i> 改名</button>'
+      : '';
+    const selectedBar = selected && sheet === 'avatars' ? '<div class="ytps-gallery-selection"><div class="ytps-gallery-selection-head"><span class="ytps-gallery-selection-name" title="' + esc(selected.name || '这张图片') + '"><i class="fa-solid fa-check"></i> 已选：' + esc(selected.name || '这张图片') + '</span>' + selectedRenameBtn + '</div>' + (galleryTargetId
       ? '<button class="ytps-btn ytps-primary" data-action="upload-gallery-avatar" data-id="' + esc(selected.id) + '"><i class="fa-solid fa-crop-simple"></i> ' + applyLabel + '</button>'
       : '<small class="ytps-muted">请先创建或选择一份人设后再应用头像；导入素材不会自动创建人设。</small>') + '</div>' : '';
     const helpText = sheet === 'avatars'
@@ -731,7 +734,11 @@ class App {
     const image = imageUrl ? '<img src="' + esc(imageUrl) + '"' + (fallback ? ' data-fallback-src="' + esc(fallback) + '"' : '') + ' alt="">' : '<i class="fa-solid ' + (a.kind === 'card' ? 'fa-address-card' : 'fa-image') + '"></i>';
     const canApplyAvatar = !isNative && a.kind !== 'card' && Boolean(this.galleryTargetPersona()?.id);
     const applyBtn = canApplyAvatar ? '<button class="ytps-asset-use" data-action="upload-gallery-avatar" data-id="' + esc(a.id) + '" title="裁切并设为当前编辑人设的头像"><i class="fa-solid fa-crop-simple"></i> 设为头像</button>' : '';
-    return '<article class="ytps-asset ' + (selected ? 'is-selected' : '') + ' ' + (isNative ? 'is-native' : '') + '"><button class="ytps-asset-select" data-action="select-asset" data-id="' + esc(a.id) + '" title="' + (isNative ? '选择此图' : '选用此图') + '">' + (selected ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-' + (isNative ? 'eye' : 'check') + '"></i>') + '</button>' + preview + '<div class="ytps-asset-thumb" data-action="select-asset" data-id="' + esc(a.id) + '" title="点击选择这张图">' + image + '</div><div class="ytps-asset-meta"><b>' + esc(a.name) + '</b><small>' + (isNative ? '酒馆角色卡' : a.kind === 'card' ? '角色卡文件' : a.isStarter ? '内置体验图 · 可删除' : '头像素材') + '</small>' + applyBtn + '</div>' + (!isNative ? '<button class="ytps-remove" data-action="remove-asset" data-id="' + esc(a.id) + '" title="移除素材"><i class="fa-solid fa-xmark"></i></button>' : '') + '</article>';
+    const isRenaming = !isNative && String(this.state.renamingAssetId || '') === String(a.id);
+    const nameBlock = isRenaming
+      ? '<div class="ytps-asset-rename-form"><input class="ytps-input ytps-asset-rename-input" data-field="renamingAssetDraft" data-id="' + esc(a.id) + '" maxlength="80" value="' + esc(this.state.renamingAssetDraft ?? a.name ?? '') + '" placeholder="输入图片名称"><div class="ytps-asset-rename-actions"><button class="ytps-btn ytps-primary ytps-asset-rename-save" data-action="save-rename-asset" data-id="' + esc(a.id) + '" type="button">保存</button><button class="ytps-btn ytps-quiet ytps-asset-rename-cancel" data-action="cancel-rename-asset" type="button">取消</button></div></div>'
+      : '<div class="ytps-asset-name-row"><b title="' + esc(a.name || '') + '">' + esc(a.name || '') + '</b>' + (!isNative ? '<button class="ytps-asset-rename-btn" data-action="start-rename-asset" data-id="' + esc(a.id) + '" type="button" title="给图片改名" aria-label="给图片改名"><i class="fa-solid fa-pen"></i></button>' : '') + '</div>';
+    return '<article class="ytps-asset ' + (selected ? 'is-selected' : '') + ' ' + (isNative ? 'is-native' : '') + '"><button class="ytps-asset-select" data-action="select-asset" data-id="' + esc(a.id) + '" title="' + (isNative ? '选择此图' : '选用此图') + '">' + (selected ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-' + (isNative ? 'eye' : 'check') + '"></i>') + '</button>' + preview + '<div class="ytps-asset-thumb" data-action="select-asset" data-id="' + esc(a.id) + '" title="点击选择这张图">' + image + '</div><div class="ytps-asset-meta">' + nameBlock + '<small>' + (isNative ? '酒馆角色卡' : a.kind === 'card' ? '角色卡文件' : a.isStarter ? '内置体验图 · 可删除' : '头像素材') + '</small>' + applyBtn + '</div>' + (!isNative ? '<button class="ytps-remove" data-action="remove-asset" data-id="' + esc(a.id) + '" title="移除素材"><i class="fa-solid fa-xmark"></i></button>' : '') + '</article>';
   }
   assistantTurns() {
     const threads = this.state.assistantThreads && typeof this.state.assistantThreads === 'object' ? this.state.assistantThreads : {};
@@ -1174,6 +1181,46 @@ class App {
     if (action === 'gallery-sheet') { this.state.gallerySheet = el.dataset.sheet === 'cards' ? 'cards' : 'avatars'; this.setLocalUi({ gallerySheet: this.state.gallerySheet }); this.state.assetQuery = ''; this.render(); await this.call('setGallerySheet', this.state.gallerySheet); return; }
     if (action === 'import-assets') { if (!this.fileInput) { this.fileInput = document.createElement('input'); this.fileInput.type = 'file'; this.fileInput.multiple = true; this.fileInput.addEventListener('change', () => this.importFiles(this.fileInput.files)); } this.fileInput.accept = this.state.gallerySheet === 'cards' ? 'image/*,.json' : 'image/*'; this.fileInput.click(); return; }
     if (action === 'remove-asset') return this.call('removeGalleryAsset', el.dataset.id);
+    if (action === 'start-rename-asset') {
+      const targetId = String(el.dataset.id || '');
+      const hit = (this.state.gallery || []).find(item => String(item?.id || '') === targetId);
+      if (!hit) return;
+      this.state.renamingAssetId = targetId;
+      this.state.renamingAssetDraft = String(hit.name || '');
+      this.render();
+      const input = this.root?.querySelector('.ytps-asset-rename-input');
+      input?.focus?.();
+      input?.select?.();
+      return;
+    }
+    if (action === 'cancel-rename-asset') {
+      this.state.renamingAssetId = '';
+      this.state.renamingAssetDraft = '';
+      this.render();
+      return;
+    }
+    if (action === 'save-rename-asset') {
+      const targetId = String(el.dataset.id || this.state.renamingAssetId || '');
+      const input = this.root?.querySelector('.ytps-asset-rename-input');
+      const nextName = String(input ? input.value : this.state.renamingAssetDraft || '').trim();
+      if (!nextName) {
+        this.options.report?.('请输入图片名称。', 'info');
+        input?.focus?.();
+        return;
+      }
+      try {
+        await this.call('renameGalleryAsset', targetId, nextName);
+        const localHit = (this.state.gallery || []).find(item => String(item?.id || '') === targetId);
+        if (localHit) localHit.name = nextName;
+        this.state.renamingAssetId = '';
+        this.state.renamingAssetDraft = '';
+        this.render();
+        this.options.report?.('已修改图片名称！', 'success');
+      } catch (error) {
+        this.options.report?.(error.message || String(error), 'error');
+      }
+      return;
+    }
     if (action === 'select-asset') { this.state.selectedAssetId = el.dataset.id || ''; this.setLocalUi({ selectedAssetId: this.state.selectedAssetId }); this.render(); return this.call('selectGalleryAsset', el.dataset.id); }
     if (action === 'upload-gallery-avatar') {
       try {
@@ -1788,6 +1835,20 @@ class App {
         this.previewPersona(previewTrigger.dataset.id);
         return;
       }
+    }
+    if (event.target?.dataset?.field === 'renamingAssetDraft') {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.root?.querySelector?.('.ytps-asset-rename-save')?.click?.();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.state.renamingAssetId = '';
+        this.state.renamingAssetDraft = '';
+        this.render();
+      }
+      return;
     }
     if (event.target?.dataset?.field === 'editorTagInput') {
       if (event.key === 'Enter' && !event.isComposing) {

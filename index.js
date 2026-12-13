@@ -2150,6 +2150,23 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       async openNativeEdit(id) { editMode = true; adapter.setNativeEditMode(true); app?.close(); await adapter.selectNativePersona(id); await adapter.focusNativePersona(id); report('已切换到酒馆原生编辑区；编辑完成后关闭并重新打开人设按钮即可回到砚台工作区。', 'info'); },
       async addGalleryAssets(files, kind = null) { const added = await storage.importFiles(files, { kind }); state.galleryRemoved = state.galleryRemoved && typeof state.galleryRemoved === 'object' ? state.galleryRemoved : {}; for (const item of added) delete state.galleryRemoved[item.id]; state.gallery = storage.mergeGallery(state.gallery, added); gallerySyncDirty = true; await save(); return added; },
       async removeGalleryAsset(id) { const removedItem = state.gallery.find(item => String(item?.id || '') === String(id)); if (!removedItem?.isStarter) { await Promise.resolve(adapter.deleteGalleryAsset?.(removedItem?.remoteUrl)).catch(() => {}); } state.gallery = state.gallery.filter(item => item.id !== id); state.galleryRemoved = state.galleryRemoved && typeof state.galleryRemoved === 'object' ? state.galleryRemoved : {}; state.galleryRemoved[String(id)] = Date.now(); storage.releasePreview?.(id); await storage.remove(id); gallerySyncDirty = true; await save(); },
+      async renameGalleryAsset(id, nextName = '') {
+        const cleanName = String(nextName || '').trim().slice(0, 80);
+        if (!cleanName) throw new Error('图片名称不能为空。');
+        const target = state.gallery.find(item => String(item?.id || '') === String(id));
+        if (!target) throw new Error('找不到要改名的图库素材。');
+        const now = Date.now();
+        target.name = cleanName;
+        target.updatedAt = now;
+        const stored = await storage.getAsset(id).catch(() => null);
+        if (stored && stored.id) {
+          await storage.putAsset({ ...stored, name: cleanName, updatedAt: now }).catch(() => {});
+        }
+        gallerySyncDirty = true;
+        await save();
+        await refresh();
+        return { ok: true, id: target.id, name: cleanName };
+      },
       async uploadGalleryAvatar(id, targetPersonaId = '') {
         const asset = await storage.getAsset(id).catch(() => null);
         let blob = null;
