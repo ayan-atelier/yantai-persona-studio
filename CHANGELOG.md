@@ -1,4 +1,15 @@
 # Changelog
+## 1.2.13
+
+- **修复 iOS 浏览器在图库点「设为头像」偶发 `Internal Server Error`（HTTP 500）上传失败的问题**：
+  - iOS Safari / WebKit 把 IndexedDB 图库取出的 `Blob` 直接塞进 `FormData` 发给 `/api/avatars/upload` 时存在已知断流/失效句柄坑，容易让服务端 `multer` 解析报错返回 500；
+  - 现改为读取图库图片时立刻先探测并物化为干净的内存 `File`（按文件头魔数补全真实 MIME 与纯 ASCII 文件名；若本地 IndexedDB 句柄已被系统清理则自动回退到服务端原图 URL 恢复）；
+  - 发送 multipart 请求时强制剥离所有大小写形式的 `Content-Type` 头防止旧版/魔改酒馆干扰 boundary；遇到服务端对特殊色域/EXIF 图片拒收时自动保持原像素尺寸本地重编码为标准 PNG 无感重试一次，并在真正失败时带出 HTTP 状态码与后端具体原因。
+
+## 1.2.12
+
+- 暴露控制句柄 `openNative()` 接口，支持从 SillyTavern 伴侣「原生面板 → 人设 · 进入原版 ›」一键临时直达酒馆原版人设抽屉，关闭后自动回到人设馆，不误关接管开关。
+
 ## 1.2.11
 
 - **修复「同步到本对话」刷新开场白与状态栏正则时仍显示旧人设名的问题**：

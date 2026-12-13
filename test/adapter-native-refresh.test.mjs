@@ -1050,4 +1050,82 @@ test('v1.2.11 syncCurrentPersonaToChat: 角色卡绑定新人设但底层 user_a
   ]);
 });
 
+test('uploadNativeAvatar v1.2.13: materializes IndexedDB-like Blob into fresh File, strips Content-Type header, and surfaces server error detail', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevDoc = globalThis.document;
+  try {
+    const captured = [];
+    globalThis.document = { querySelectorAll: () => [], querySelector: () => null };
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).startsWith('/api/avatars/upload')) {
+        captured.push({ url, headers: options.headers, body: options.body });
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ path: 'persona-ios.png' }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    // 1) 模拟 iOS IndexedDB 返回的无类型 JPEG 句柄 + 旧版忽略 omitContentType 的 getRequestHeaders
+    const jpegMagic = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const idbLikeBlob = {
+      type: '',
+      async arrayBuffer() {
+        return jpegMagic.buffer.slice(0);
+      },
+    };
+    const context = {
+      user_avatar: 'persona-ios.png',
+      powerUserSettings: {
+        user_avatar: 'persona-ios.png',
+        personas: { 'persona-ios.png': '测试主控' },
+        persona_descriptions: { 'persona-ios.png': { description: '测试' } },
+      },
+      // 模拟旧版酒馆忽略 omitContentType 仍返回 Content-Type: application/json
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json', 'X-CSRF-Token': 'tok-123' }),
+      eventSource: { emit() {} },
+    };
+
+    const res = await uploadNativeAvatar(idbLikeBlob, {
+      resizePrompt: false,
+      overwriteName: 'persona-ios.png',
+      createPersona: false,
+      context,
+    });
+    assert.equal(res.avatarId, 'persona-ios.png');
+    assert.equal(captured.length, 1);
+    assert.equal('Content-Type' in captured[0].headers, false, '必须强行剥离 Content-Type 让浏览器自动生成 multipart boundary');
+    assert.equal(captured[0].headers['X-CSRF-Token'], 'tok-123');
+    const sentAvatar = captured[0].body.get('avatar');
+    assert.equal(sentAvatar.name, 'avatar.jpg', '按 JPEG 魔数应封为干净 ASCII 文件名 avatar.jpg');
+    assert.equal(sentAvatar.type, 'image/jpeg');
+
+    // 2) 空字节损坏的 IndexedDB Blob 应立即报错提示重新导入，不得发空请求
+    await assert.rejects(
+      () => uploadNativeAvatar({ arrayBuffer: async () => new ArrayBuffer(0) }, { resizePrompt: false, overwriteName: 'persona-ios.png', createPersona: false, context }),
+      /图片内容为空/,
+    );
+
+    // 3) 后端报错时应带出 HTTP 状态码与服务端正文详情
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+      text: async () => '<html><body><pre>MulterError: Unexpected end of form</pre></body></html>',
+    });
+    await assert.rejects(
+      () => uploadNativeAvatar(idbLikeBlob, { resizePrompt: false, overwriteName: 'persona-ios.png', createPersona: false, context }),
+      /HTTP 500 Internal Server Error.*Unexpected end of form/,
+    );
+  } finally {
+    clearPersonaAvatarCacheBustForTest();
+    clearLocalPersonaModificationsForTest();
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+  }
+});
+
 

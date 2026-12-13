@@ -2152,12 +2152,25 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       async removeGalleryAsset(id) { const removedItem = state.gallery.find(item => String(item?.id || '') === String(id)); if (!removedItem?.isStarter) { await Promise.resolve(adapter.deleteGalleryAsset?.(removedItem?.remoteUrl)).catch(() => {}); } state.gallery = state.gallery.filter(item => item.id !== id); state.galleryRemoved = state.galleryRemoved && typeof state.galleryRemoved === 'object' ? state.galleryRemoved : {}; state.galleryRemoved[String(id)] = Date.now(); storage.releasePreview?.(id); await storage.remove(id); gallerySyncDirty = true; await save(); },
       async uploadGalleryAvatar(id, targetPersonaId = '') {
         const asset = await storage.getAsset(id).catch(() => null);
-        let blob = asset?.blob;
+        let blob = null;
+        // iOS Safari may keep an evicted/unreadable IndexedDB Blob handle whose
+        // arrayBuffer() throws or yields 0 bytes. Probe & materialize it into
+        // fresh RAM bytes immediately; if broken, fall through to server URL recovery.
+        if (asset?.blob && typeof asset.blob.arrayBuffer === 'function') {
+          try {
+            const buf = await asset.blob.arrayBuffer();
+            if (buf && buf.byteLength > 0) {
+              blob = new Blob([buf], { type: asset.blob.type || asset.mime || '' });
+            }
+          } catch (_) {
+            blob = null;
+          }
+        }
         // The IndexedDB Blob is device-local.  A gallery manifest can still
         // point at the shared SillyTavern image endpoint after another device
         // imported the image, so recover the original bytes before opening the
         // native crop dialog instead of asking the user to import it again.
-        if (!blob || typeof blob.arrayBuffer !== 'function') {
+        if (!blob) {
           const item = state.gallery.find(entry => String(entry?.id || '') === String(id));
           const sources = [asset?.remoteUrl, item?.remoteUrl, asset?.url, item?.url]
             .map(value => String(value || '').trim())
@@ -2173,8 +2186,11 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
               if (!response.ok) continue;
               const recovered = await response.blob();
               if (recovered && typeof recovered.arrayBuffer === 'function') {
-                blob = recovered;
-                break;
+                const buf = await recovered.arrayBuffer();
+                if (buf && buf.byteLength > 0) {
+                  blob = new Blob([buf], { type: recovered.type || item?.mime || '' });
+                  break;
+                }
               }
             } catch (_) { /* try the next manifest URL */ }
           }

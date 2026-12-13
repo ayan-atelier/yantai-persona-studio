@@ -662,6 +662,128 @@ function fileToBase64(file) {
   });
 }
 
+function detectImageMimeFromBytes(bytes, fallbackType = '') {
+  if (bytes && bytes.length >= 4) {
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+    if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+    if (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    ) {
+      return 'image/webp';
+    }
+  }
+  const clean = String(fallbackType || '').trim().toLowerCase();
+  if (clean.startsWith('image/')) return clean;
+  return 'image/png';
+}
+
+function extensionForImageMime(mime) {
+  const m = String(mime || '').toLowerCase();
+  if (m.includes('jpeg') || m.includes('jpg')) return '.jpg';
+  if (m.includes('webp')) return '.webp';
+  if (m.includes('gif')) return '.gif';
+  if (m.includes('bmp')) return '.bmp';
+  return '.png';
+}
+
+/**
+ * Materialize any Blob/File (especially an iOS Safari IndexedDB Blob) into a
+ * fresh RAM-backed File with accurate MIME type and clean ASCII filename.
+ * Prevents iOS WebKit FormData stream truncation (which triggers Express/multer
+ * HTTP 500 Internal Server Error) and non-ASCII filename encoding issues.
+ */
+async function materializeAvatarUploadFile(rawFile) {
+  if (!rawFile || typeof rawFile.arrayBuffer !== 'function') {
+    throw new Error('请选择一个图片文件。');
+  }
+  let buffer;
+  try {
+    buffer = await rawFile.arrayBuffer();
+  } catch {
+    throw new Error('无法读取该图片内容（可能已被浏览器清理缓存），请重新导入后再试。');
+  }
+  if (!buffer || buffer.byteLength === 0) {
+    throw new Error('图片内容为空或已失效，请重新导入后再试。');
+  }
+  const bytes = new Uint8Array(buffer);
+  const mime = detectImageMimeFromBytes(bytes, rawFile.type);
+  const fileName = `avatar${extensionForImageMime(mime)}`;
+  if (typeof File === 'function') {
+    return new File([bytes], fileName, { type: mime });
+  }
+  const blob = new Blob([bytes], { type: mime });
+  try { Object.defineProperty(blob, 'name', { value: fileName }); } catch (_) { /* ignore */ }
+  return blob;
+}
+
+function buildMultipartRequestHeaders(getHeaders) {
+  const raw = typeof getHeaders === 'function' ? getHeaders({ omitContentType: true }) : {};
+  const headers = raw && typeof raw === 'object' ? { ...raw } : {};
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'content-type') delete headers[key];
+  }
+  return headers;
+}
+
+async function formatUploadHttpError(prefix, response) {
+  const statusPart = response?.status ? `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}` : (response?.statusText || '请求失败');
+  let detail = '';
+  try {
+    const text = typeof response?.text === 'function' ? await response.text() : '';
+    detail = String(text || '')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+  } catch (_) { /* ignore body read error */ }
+  return detail && detail.toLowerCase() !== String(response?.statusText || '').toLowerCase()
+    ? `${prefix}（${statusPart}）：${detail}`
+    : `${prefix}（${statusPart}）`;
+}
+
+async function reencodeImageToCleanPng(file) {
+  if (typeof document === 'undefined' || typeof Image === 'undefined' || typeof URL?.createObjectURL !== 'function') {
+    return null;
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const node = new Image();
+      node.onload = () => resolve(node);
+      node.onerror = () => reject(new Error('decode failed'));
+      node.src = objectUrl;
+    });
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (!w || !h) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx2d = canvas.getContext?.('2d');
+    if (!ctx2d) return null;
+    ctx2d.drawImage(img, 0, 0, w, h);
+    const pngBlob = await new Promise(resolve => {
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob(b => resolve(b || null), 'image/png');
+      } else {
+        resolve(null);
+      }
+    });
+    if (!pngBlob || !pngBlob.size) return null;
+    return await materializeAvatarUploadFile(pngBlob);
+  } catch {
+    return null;
+  } finally {
+    try { URL.revokeObjectURL(objectUrl); } catch (_) { /* ignore */ }
+  }
+}
+
 /**
  * Upload an image through SillyTavern's own avatar endpoint.  Keeping this
  * here (rather than storing a blob URL only in the extension) means the image
@@ -669,11 +791,11 @@ function fileToBase64(file) {
  * dialog and crop query are the same ones used by personas.js.
  */
 export async function uploadNativeAvatar(file, { resizePrompt = true, overwriteName = '', createPersona = true, context = getStContext() } = {}) {
-  // IndexedDB may restore a Blob from another realm, so avoid a strict
-  // instanceof check here. FormData and the native helpers only need the
-  // standard Blob/File methods.
+  // IndexedDB may restore a Blob from another realm (or an evicted iOS WebKit
+  // Blob handle), so always materialize fresh in-memory bytes first.
   if (!file || typeof file.arrayBuffer !== 'function') throw new Error('请选择一个图片文件。');
   if (!overwriteName && createPersona === false) throw new Error('应用头像时必须指定已有的人设。');
+  const safeSourceFile = await materializeAvatarUploadFile(file);
   const [native, popupModule, utilsModule, scriptModule] = await Promise.all([
     nativeApi(),
     import('/scripts/popup.js').catch(() => ({})),
@@ -686,20 +808,36 @@ export async function uploadNativeAvatar(file, { resizePrompt = true, overwriteN
   const power = powerSettings(context);
   let url = '/api/avatars/upload';
   if (resizePrompt && !power.never_resize_avatars && typeof Popup === 'function' && POPUP_TYPE?.CROP && typeof getBase64Async === 'function') {
-    const dataUrl = await getBase64Async(file);
+    const dataUrl = await getBase64Async(safeSourceFile);
     const dialog = new Popup('设置头像裁切位置', POPUP_TYPE.CROP, '', { cropImage: dataUrl });
     const result = await dialog.show();
     if (!result) return { cancelled: true };
     if (dialog.cropData !== undefined) url += `?crop=${encodeURIComponent(JSON.stringify(dialog.cropData))}`;
   }
-  const uploadFile = typeof ensureImageFormatSupported === 'function' ? await ensureImageFormatSupported(file) : file;
-  const formData = new FormData();
-  formData.append('avatar', uploadFile, uploadFile.name || 'avatar.png');
-  if (overwriteName) formData.append('overwrite_name', overwriteName);
+  const convertedFile = typeof ensureImageFormatSupported === 'function'
+    ? await ensureImageFormatSupported(safeSourceFile)
+    : safeSourceFile;
+  const uploadFile = convertedFile === safeSourceFile
+    ? safeSourceFile
+    : await materializeAvatarUploadFile(convertedFile);
   const getHeaders = scriptModule.getRequestHeaders || context?.getRequestHeaders || globalThis.getRequestHeaders;
-  const headers = typeof getHeaders === 'function' ? getHeaders({ omitContentType: true }) : {};
-  const response = await fetch(url, { method: 'POST', headers, cache: 'no-cache', body: formData });
-  if (!response.ok) throw new Error(`头像上传失败：${response.statusText}`);
+  const sendUpload = async candidateFile => {
+    const formData = new FormData();
+    formData.append('avatar', candidateFile, candidateFile.name || 'avatar.png');
+    if (overwriteName) formData.append('overwrite_name', overwriteName);
+    const headers = buildMultipartRequestHeaders(getHeaders);
+    return await fetch(url, { method: 'POST', headers, cache: 'no-cache', body: formData });
+  };
+  let response = await sendUpload(uploadFile);
+  // 若服务端 Jimp 因 iOS Display-P3/EXIF/特殊压缩格式或异常图元数据拒收，自动本地重编码为干净标准 PNG 重试一次（保持像素尺寸不变以精确兼容 crop 坐标）
+  if (!response.ok && response.status >= 400 && response.status < 600) {
+    const cleanPng = await reencodeImageToCleanPng(uploadFile);
+    if (cleanPng) {
+      const retryResp = await sendUpload(cleanPng);
+      if (retryResp.ok) response = retryResp;
+    }
+  }
+  if (!response.ok) throw new Error(await formatUploadHttpError('头像上传失败', response));
   const data = await response.json().catch(() => ({}));
   const avatarId = String(data?.path || data?.file || overwriteName || '');
   if (!avatarId) throw new Error('酒馆没有返回头像文件名。');
@@ -1560,16 +1698,14 @@ export async function duplicateNativePersona(id, context = getStContext(), api =
   }
   if (!sourceResponse.ok) throw new Error(`复制人设头像失败：${sourceResponse.statusText}`);
   const sourceBlob = await sourceResponse.blob();
-  const uploadFile = typeof File === 'function'
-    ? new File([sourceBlob], 'avatar.png', { type: sourceBlob.type || 'image/png' })
-    : sourceBlob;
+  const uploadFile = await materializeAvatarUploadFile(sourceBlob);
   const formData = new FormData();
-  formData.append('avatar', uploadFile, 'avatar.png');
+  formData.append('avatar', uploadFile, uploadFile.name || 'avatar.png');
   formData.append('overwrite_name', newAvatarId);
   const getHeaders = context?.getRequestHeaders || globalThis.getRequestHeaders;
-  const headers = typeof getHeaders === 'function' ? getHeaders({ omitContentType: true }) : {};
+  const headers = buildMultipartRequestHeaders(getHeaders);
   const uploadResponse = await fetch('/api/avatars/upload', { method: 'POST', headers, cache: 'no-cache', body: formData });
-  if (!uploadResponse.ok) throw new Error(`复制人设头像失败：${uploadResponse.statusText}`);
+  if (!uploadResponse.ok) throw new Error(await formatUploadHttpError('复制人设头像失败', uploadResponse));
   markAvatarFileAdded(newAvatarId);
 
   await syncNativePersonasFromServer({ context, api: native, preferServer: true, excludeId: newAvatarId });

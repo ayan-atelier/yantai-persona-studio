@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.12",
+  "latest": "1.2.13",
   "releases": [
+    {
+      "version": "1.2.13",
+      "branch": "v1.2.13",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复 iOS 浏览器在人设馆图库点「设为头像」时偶发「头像上传失败：Internal Server Error（HTTP 500）」的兼容问题：① 上传前先把图库 IndexedDB 取出的 Blob 完整读进内存并按魔数重封为干净的 ASCII 文件名 File，同时在检测到 iOS 清理/损坏的本地 IndexedDB Blob 时自动回退到服务端原图拉取，彻底避开 iOS WebKit 将 IndexedDB Blob 直接塞入 FormData 断流触发后端 500 的老坑；② 强制剥离旧版/自定义请求头里残留的 Content-Type，遇到服务端因特殊图像色域/元数据拒收时自动本地重编码标准 PNG 无感重试一次；③ 报错信息补全 HTTP 状态码与服务端真实原因，不再盲报状态名。"
+    },
     {
       "version": "1.2.12",
       "branch": "v1.2.12",
