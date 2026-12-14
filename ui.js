@@ -1077,7 +1077,10 @@ class App {
         auxBadgeHtml = '<span class="ytps-ai-aux-pill" title="' + esc(auxInfo.detailLabel || '已接入 SillyTavern 伴侣副 API 通道') + '">' + esc(short(auxLabel, 26)) + '</span>';
       }
     } catch (_) { /* ignore */ }
-    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span>' + auxBadgeHtml + '<button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">和 Milo 聊聊你想带进故事的人设感觉，支持自由切换输出模板或保存你的专属骨架，定稿后一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label><label title="默认关闭（纯净独立生成）。开启后会借用酒馆当前激活预设的语境与破限条目，并在末尾切入人设馆任务（适合想走自家预设文风或缓解严审拦截时开启）"><input type="checkbox" data-field="assistantUseActivePreset" ' + (this.state.assistantUseActivePreset === true ? 'checked' : '') + '> 沿用当前预设</label></div>' + tplBarHtml + refineBarHtml + history + busyNotice + errorNotice + '<div class="ytps-ai-composer">' + vibeBarHtml + '<textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button>' + primaryActionBtn + '</div></div></section></div>';
+    const introHtml = hasContent
+      ? ''
+      : '<p class="ytps-muted ytps-ai-intro">和 Milo 聊聊你想带进故事的人设感觉，支持自由切换输出模板或保存你的专属骨架，定稿后一键导入酒馆人设。</p>';
+    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span>' + auxBadgeHtml + '<button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div>' + introHtml + '<div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label><label title="默认关闭（纯净独立生成）。开启后会借用酒馆当前激活预设的语境与破限条目，并在末尾切入人设馆任务（适合想走自家预设文风或缓解严审拦截时开启）"><input type="checkbox" data-field="assistantUseActivePreset" ' + (this.state.assistantUseActivePreset === true ? 'checked' : '') + '> 沿用当前预设</label></div>' + tplBarHtml + refineBarHtml + history + busyNotice + errorNotice + '<div class="ytps-ai-composer">' + vibeBarHtml + '<textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button>' + primaryActionBtn + '</div></div></section></div>';
   }
   async onClick(event) {
     const el = event.target.closest('[data-action]');
@@ -1407,12 +1410,38 @@ class App {
     }
     if (action === 'assistant-info') { this.options.report?.('Milo 使用独立纯净请求直连当前 API 并开启流式输出（不会重复套入酒馆主预设或主线记录）。给出候选方案后，可直接点击卡片下方的「导入酒馆并启用」一键写入原生人设库。', 'info'); return; }
     if (action === 'assistant-stop') {
+      const streamed = this.state.aiStreaming ? { ...this.state.aiStreaming } : null;
       await this.call('cancelAssistantGeneration');
-      if (!this.state.aiPrompt && this.state.aiStreaming?.user) this.state.aiPrompt = this.state.aiStreaming.user;
+      let rescued = false;
+      const hasStreamedContent = Boolean(
+        streamed
+        && (String(streamed.reply || '').trim().length > 16 || (Array.isArray(streamed.candidates) && streamed.candidates.length > 0)),
+      );
+      if (hasStreamedContent && typeof this.options.actions?.rescueStreamedTurn === 'function') {
+        try {
+          const saved = await this.call('rescueStreamedTurn', {
+            request: streamed.user || '',
+            reply: streamed.reply || '',
+            candidates: streamed.candidates || [],
+            mode: streamed.mode || 'propose',
+            refineCurrentPersona: Boolean(this.state.refineCurrentPersona === true),
+          });
+          if (saved?.ok) {
+            rescued = true;
+            if (Array.isArray(saved.candidates) && saved.candidates.length) {
+              this.state.suggestions = saved.candidates.slice(0, 2);
+            }
+            if (saved.thread?.id) {
+              this.state.assistantThreads = { ...(this.state.assistantThreads || {}), [saved.thread.id]: saved.thread };
+            }
+          }
+        } catch (_) { /* ignore rescue failure on manual stop */ }
+      }
+      if (!rescued && !this.state.aiPrompt && streamed?.user) this.state.aiPrompt = streamed.user;
       this.state.aiStreaming = null;
       this.state.aiBusy = false;
       this.render();
-      this.options.report?.('已停止本次生成。', 'info');
+      this.options.report?.(rescued ? '已停止生成，并为你保留了已输出的内容。' : '已停止本次生成。', 'info');
       return;
     }
     if (action === 'copy-candidate') {
@@ -1767,7 +1796,11 @@ class App {
       const vibeCatalog = normalizeVibeChips(this.state.assistantVibeChips);
       const vibeTags = (Array.isArray(this.state.assistantVibes) ? this.state.assistantVibes : []).filter(id => vibeCatalog.some(v => v.id === id));
       const templateId = String(this.state.assistantTemplateId || 'auto').trim() || 'auto';
-      let request = String(this.state.aiPrompt || '').trim();
+      const promptInputEl = this.root?.querySelector?.('[data-field="aiPrompt"]');
+      const livePromptText = promptInputEl && typeof promptInputEl.value === 'string'
+        ? promptInputEl.value
+        : this.state.aiPrompt;
+      let request = String(livePromptText || '').trim();
       if (!request && refineCurrentPersona) {
         const curName = String(this.state.current?.persona?.name || '当前人设').trim();
         request = `请保留「${curName}」的名字与核心性格底色，结合当前角色卡背景给出两版轻度适配微调方案。`;

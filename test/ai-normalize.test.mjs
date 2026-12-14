@@ -576,4 +576,81 @@ test('v1.2.16 UI renders default-OFF 沿用当前预设 toggle and per-turn 重�
   assert.equal(app.state.suggestions[0].title, '新版操盘手');
 });
 
+test('v1.2.17 Milo mobile scroll chaining, compact active layout, live DOM prompt fallback, and stop-time rescue', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const historyRule = css.match(/\.ytps-ai-history\s*\{[^}]*\}/g)?.join('\n') || '';
+  assert.equal(/overscroll-behavior\s*:\s*contain/i.test(historyRule), false, '历史区禁止设置 overscroll-behavior: contain，防止手机端在卡片区滑不到底部输入框');
+  assert.match(css, /\.ytps-ai-composer\s*\{[^}]*padding-bottom:/);
+  assert.match(css, /@media\s*\(max-width:700px\)[\s\S]*?\.ytps-ai-history\s*\{[^}]*max-height:min\(40dvh,\s*340px\)/);
+
+  const { createApp } = await import('../ui.js');
+  const sentPayloads = [];
+  const rescuedPayloads = [];
+  let cancelled = 0;
+
+  const app = createApp({
+    actions: {
+      assistantChat: async payload => {
+        sentPayloads.push(payload);
+        return { mode: 'revision', reply: '已按要求修改', candidates: [{ id: 'a1', name: '封修', title: '微调版', persona: '完整正文' }] };
+      },
+      cancelAssistantGeneration: async () => { cancelled += 1; },
+      rescueStreamedTurn: async payload => {
+        rescuedPayloads.push(payload);
+        return {
+          ok: true,
+          candidates: payload.candidates,
+          thread: { id: 'global', target: { scope: 'global', cardKey: '*', chatId: '*' }, turns: [{ turnId: 't_rescued', at: 3000, user: payload.request, assistant: payload.reply, proposals: payload.candidates }] },
+        };
+      },
+    },
+    report: () => {},
+  });
+  app.render = () => {};
+  app.updateStreamingDom = () => {};
+
+  // 1) 空对话时保留引导语；已有轮次时收起引导语为输入框腾出空间
+  app.state = {
+    ...app.state,
+    activeTab: 'assistant',
+    assistantActiveThreadKey: 'global',
+    assistantThreads: { global: { id: 'global', target: { scope: 'global', cardKey: '*', chatId: '*' }, turns: [] } },
+  };
+  assert.ok(app.assistant().includes('ytps-ai-intro'), '空会话时展示简介引导语');
+
+  app.state.assistantThreads.global.turns = [{ turnId: 't_1', at: 1000, user: '初版需求', assistant: '初版回复', proposals: [{ id: 'a1', name: '封修', title: '初版', persona: '正文' }] }];
+  assert.equal(app.assistant().includes('ytps-ai-intro'), false, '生成后自动隐藏顶部两行简介以释放首屏给输入框');
+
+  // 2) 发送时兜底读取 textarea 实时值（即便移动端 IME 未触发 input 更新 state.aiPrompt）
+  app.state.aiPrompt = '';
+  const sendBtn = { dataset: { action: 'assistant-send' }, closest: () => sendBtn };
+  const fakeTextarea = { value: '把人设2改得更冷一点' };
+  app.root = {
+    contains: n => n === sendBtn,
+    querySelector: sel => (sel === '[data-field="aiPrompt"]' ? fakeTextarea : null),
+    querySelectorAll: () => [],
+  };
+  await app.onClick({ target: sendBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].request, '把人设2改得更冷一点');
+
+  // 3) 手动点击「停止」时若已流式输出有效内容，自动抢救保存而非丢弃
+  app.state.aiBusy = true;
+  app.state.aiStreaming = {
+    user: '继续微调',
+    reply: '这是一段已经流式输出了足够长度的回复内容，不应在手动停止后被直接清空',
+    candidates: [{ id: 'a1', name: '封修', title: '流式抢救版', persona: '已流出的完整人设正文' }],
+    mode: 'revision',
+  };
+  const stopBtn = { dataset: { action: 'assistant-stop' }, closest: () => stopBtn };
+  app.root = { contains: n => n === stopBtn, querySelector: () => null, querySelectorAll: () => [] };
+  await app.onClick({ target: stopBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(cancelled, 1);
+  assert.equal(rescuedPayloads.length, 1);
+  assert.equal(app.state.aiBusy, false);
+  assert.equal(app.state.aiStreaming, null);
+  assert.equal(app.state.suggestions[0].title, '流式抢救版');
+});
+
 

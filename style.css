@@ -283,7 +283,7 @@
 .ytps-ai-bubble p { margin:2px 0 0; white-space:pre-wrap; }
 .ytps-ai-user { background:color-mix(in srgb, var(--ytps-accent) 8%, transparent); }
 .ytps-ai-assistant { background:color-mix(in srgb, var(--ytps-text) 5%, transparent); }
-.ytps-ai-input { min-height:100px; }
+.ytps-ai-input { min-height:68px; }
 .ytps-ai-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .ytps-ai-actions .ytps-quiet { margin-left:auto; }
 .ytps-ai-candidates { display:grid; gap:7px; }
@@ -444,7 +444,7 @@
 .ytps-ai-refine-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .ytps-ai-refine-copy b { font-size:12px; font-weight:600; color:var(--ytps-text); line-height:1.35; }
 .ytps-ai-refine-copy small { font-size:11px; color:var(--ytps-em); line-height:1.4; }
-.ytps-ai-history { display:flex; flex-direction:column; gap:12px; max-height:min(60vh, 680px); min-height:72px; margin:0 0 10px; padding:4px 3px 8px; overflow:auto; overscroll-behavior:contain; scroll-behavior:smooth; }
+.ytps-ai-history { display:flex; flex-direction:column; gap:12px; max-height:min(48vh, 520px); max-height:min(48dvh, 520px); min-height:72px; margin:0 0 10px; padding:4px 3px 8px; overflow:auto; scroll-behavior:smooth; }
 .ytps-ai-empty { min-height:72px; padding:22px 10px; border:1px dashed var(--ytps-line); border-radius:var(--ytps-radius); }
 .ytps-ai-turn { display:flex; flex-direction:column; gap:6px; width:100%; }
 .ytps-ai-turn-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 2px; margin-bottom:-2px; }
@@ -462,6 +462,7 @@
 .ytps-ai-user { align-self:flex-end; border-top-right-radius:4px; color:var(--ytps-text); background:color-mix(in srgb, var(--ytps-accent) 14%, var(--ytps-bg)); }
 .ytps-ai-user b { text-align:right; }
 .ytps-ai-assistant { align-self:flex-start; border-top-left-radius:4px; color:var(--ytps-text); background:color-mix(in srgb, var(--ytps-panel) 92%, transparent); }
+.ytps-ai-composer { margin-top:4px; padding-bottom:16px; }
 .ytps-ai-compose-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; flex-wrap:wrap; }
 .ytps-ai-compose-row .ytps-quiet { min-height:28px; padding:4px 8px; }
 .ytps-ai-send { min-width:74px; }
@@ -501,13 +502,14 @@
   .ytps-ai-sources::-webkit-scrollbar { display:none; }
   .ytps-ai-sources-label,.ytps-ai-sources label { flex:0 0 auto; }
   .ytps-ai-sources-label { margin-bottom:0; }
-  .ytps-ai-history { max-height:56vh; gap:10px; padding-right:1px; }
+  .ytps-ai-history { max-height:min(40vh, 340px); max-height:min(40dvh, 340px); gap:10px; padding-right:1px; }
   .ytps-ai-bubble { max-width:94%; padding:8px 9px; font-size:12px; }
   .ytps-ai-proposals { grid-template-columns:1fr; max-width:100%; }
   .ytps-ai-proposal-card { padding:9px; }
-  .ytps-ai-proposal-body { max-height:280px; }
+  .ytps-ai-proposal-body { max-height:220px; }
   #yt-persona-native-workspace .ytps-proposal-btn { min-height:36px; padding:5px 9px; font-size:11px; }
-  .ytps-ai-input { min-height:84px; }
+  .ytps-ai-composer { padding-bottom:28px; }
+  .ytps-ai-input { min-height:56px; }
   .ytps-ai-compose-row .ytps-quiet { font-size:11px; padding-inline:6px; }
   .ytps-ai-send { min-height:38px; }
 }

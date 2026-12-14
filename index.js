@@ -4,11 +4,11 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.16';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.17';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
 import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.16';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.16';
+import * as uiModule from './ui.js?v=1.2.17';
 import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.16';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
