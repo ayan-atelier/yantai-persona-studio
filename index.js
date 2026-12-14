@@ -4,11 +4,11 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.12';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.15';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.12';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.15';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.12';
+import * as uiModule from './ui.js?v=1.2.15';
 import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.12';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
@@ -82,6 +82,10 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
   let panelObserverTargets = new WeakSet();
   let observerTimer = null;
   let bootTimers = [];
+  let externalWatchTimers = [];
+  let externalMutationTimer = null;
+  let externalEventCleanup = null;
+  let lastKnownPersonaSignature = '';
   let stateHydratedPromise = null;
   let disposed = false;
   let editMode = false;
@@ -273,6 +277,12 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
     observerTimer = null;
     for (const timer of bootTimers) clearTimeout(timer);
     bootTimers = [];
+    for (const timer of externalWatchTimers) clearTimeout(timer);
+    externalWatchTimers = [];
+    if (externalMutationTimer) clearTimeout(externalMutationTimer);
+    externalMutationTimer = null;
+    externalEventCleanup?.();
+    externalEventCleanup = null;
     if (globalThis.document?.body?.dataset) delete globalThis.document.body.dataset.yantaiPersonaObserver;
   }
 
@@ -1116,6 +1126,9 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
     const id = String(persona?.id || '').trim();
     if (!id) return false;
     if (isPlaceholderSnapshot(persona) || isPlaceholderName(persona?.name)) return true;
+    // Do not revert an intentionally empty description created by a recent local
+    // edit or an active external version switch (e.g. one-click-snapshot).
+    if (adapter?.isPersonaModifiedLocally?.(id) || adapter?.readExternalPersonaVersion?.(id)) return false;
     const snap = state?.personaMeta?.[id]?.snapshot;
     if (snap && !isPlaceholderBody(snap) && isPlaceholderBody(persona)) return true;
     return false;
@@ -1368,8 +1381,51 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
     }
     const finalTarget = activeTarget();
     personas = adapter.readNativePersonas();
+    const currentResolved = resolved();
+    const nativeNow = adapter.readNativePersona();
     const externalTags = adapter.readExternalPersonaTags?.() || { byPersonaId: {}, catalog: [] };
-    app.update({ state, target: finalTarget, assistantActiveThreadKey: localAssistantThreadKey, current: resolved(), bindings: adapter.readPersonaBindings(), native: adapter.readNativePersona(), personas, externalTags, nativeGallery: nativeGallery(), contextSnapshot });
+    const activeDisplayId = String(currentResolved?.persona?.id || nativeNow?.id || '').trim();
+    const externalVersion = activeDisplayId ? (adapter.readExternalPersonaVersion?.(activeDisplayId) || null) : null;
+    lastKnownPersonaSignature = String(adapter.readLiveNativePersonaSignature?.() || '');
+    app.update({ state, target: finalTarget, assistantActiveThreadKey: localAssistantThreadKey, current: currentResolved, bindings: adapter.readPersonaBindings(), native: nativeNow, personas, externalTags, externalVersion, nativeGallery: nativeGallery(), contextSnapshot });
+  }
+  async function reconcileExternalPersonaMutation({ forceUiRender = false } = {}) {
+    if (!app || disposed || state?.enabled === false) return false;
+    const nextSig = String(adapter?.readLiveNativePersonaSignature?.() || '');
+    if (nextSig && nextSig !== lastKnownPersonaSignature) {
+      const nativeNow = adapter?.readNativePersona?.();
+      const activeId = String(nativeNow?.id || '').trim();
+      if (activeId) {
+        // Protect the externally switched persona version (e.g. one-click-snapshot)
+        // from being overwritten by a stale /api/settings/get read before
+        // SillyTavern's debounced settings save completes, and clear cached editor drafts.
+        adapter?.markPersonaModifiedLocally?.(activeId);
+        app?.clearEditorDraftForPersona?.(activeId);
+      }
+      await refresh();
+      return true;
+    }
+    if (forceUiRender) {
+      app.render?.();
+    }
+    return false;
+  }
+  function scheduleExternalPersonaReconcile({ forceUiRender = false, followUpDelays = [160, 480] } = {}) {
+    if (disposed || state?.enabled === false) return;
+    if (externalMutationTimer) clearTimeout(externalMutationTimer);
+    externalMutationTimer = setTimeout(() => {
+      externalMutationTimer = null;
+      void reconcileExternalPersonaMutation({ forceUiRender });
+    }, 45);
+    for (const delay of followUpDelays) {
+      const t = setTimeout(() => {
+        externalWatchTimers = externalWatchTimers.filter(item => item !== t);
+        if (!disposed && state?.enabled !== false) {
+          void reconcileExternalPersonaMutation({ forceUiRender: false });
+        }
+      }, delay);
+      externalWatchTimers.push(t);
+    }
   }
   async function persistHostSharedState(candidate, { preservePending = false } = {}) {
     const context = adapter?.context?.();
@@ -1850,6 +1906,29 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       open,
       close: () => { editMode = false; app?.close(); adapter.setNativeTakeover(false); adapter.setNativeEditMode(false); },
       refresh,
+      async onExternalToolTriggered() {
+        scheduleExternalPersonaReconcile({ forceUiRender: true, followUpDelays: [180, 500] });
+        // If the external tool opened a native dialog/popup (such as one-click-snapshot's
+        // VERSION SWITCHER), attach a one-shot close watcher so confirming the switch
+        // immediately refreshes Persona Studio even when SillyTavern emits no PERSONA_CHANGED.
+        const watchOpenDialogs = () => {
+          if (disposed || typeof document === 'undefined') return;
+          const dialogs = document.querySelectorAll?.('dialog.popup[open], dialog.ocs-dialog') || [];
+          for (const dlg of dialogs) {
+            if (dlg.dataset?.ytpsExtCloseWatched === '1') continue;
+            if (dlg.dataset) dlg.dataset.ytpsExtCloseWatched = '1';
+            dlg.addEventListener?.('close', () => {
+              scheduleExternalPersonaReconcile({ forceUiRender: true, followUpDelays: [140, 450, 900] });
+            }, { once: true });
+          }
+        };
+        watchOpenDialogs();
+        const probeTimer = setTimeout(() => {
+          externalWatchTimers = externalWatchTimers.filter(item => item !== probeTimer);
+          watchOpenDialogs();
+        }, 120);
+        externalWatchTimers.push(probeTimer);
+      },
       async setTab(tab) { state.ui = { ...(state.ui || {}), tab }; app?.setLocalUi?.({ tab }); },
       async setEditingPersona(id, tab = 'editor') {
         const nextTab = String(tab || 'editor');
@@ -2633,15 +2712,53 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
           }, { passive: true });
         }
       };
+      const hasExternalPersonaMutationNode = node => {
+        if (!node || node.nodeType !== 1) return false;
+        const element = /** @type {Element} */ (node);
+        return Boolean(
+          element.id === 'one_click_snapshot_persona_version_hint'
+          || element.id === 'one_click_snapshot_persona_version_button'
+          || element.id === 'ocs_persona_favorite'
+          || element.classList?.contains?.('ocs-dialog')
+          || (element.tagName === 'DIALOG' && element.classList?.contains?.('popup'))
+          || element.querySelector?.('#one_click_snapshot_persona_version_hint, #one_click_snapshot_persona_version_button, #ocs_persona_favorite'),
+        );
+      };
       // Keep the document observer to detect a lazy-mounted native drawer, but
       // only inspect added/removed nodes that could actually be the persona
-      // panel. Chat message rendering therefore does not trigger a sync.
+      // panel or external persona version popups/indicators.
       observer = new MutationObserver(records => {
         attachPanelObserver();
-        if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(hasPersonaNode))) scheduleSync();
+        let needDrawerSync = false;
+        let needExternalReconcile = false;
+        for (const record of records) {
+          for (const node of [...record.addedNodes, ...record.removedNodes]) {
+            if (!needDrawerSync && hasPersonaNode(node)) needDrawerSync = true;
+            if (!needExternalReconcile && hasExternalPersonaMutationNode(node)) needExternalReconcile = true;
+          }
+          if (needDrawerSync && needExternalReconcile) break;
+        }
+        if (needDrawerSync) scheduleSync();
+        if (needExternalReconcile) {
+          scheduleExternalPersonaReconcile({ forceUiRender: true, followUpDelays: [160, 480] });
+        }
       });
       observer.observe(document.body, { childList: true, subtree: true });
       attachPanelObserver();
+      if (!externalEventCleanup && typeof globalThis.$ === 'function') {
+        try {
+          const $doc = globalThis.$(document);
+          const onOcsSynced = (_evt, type) => {
+            if (!type || type === 'persona') {
+              scheduleExternalPersonaReconcile({ forceUiRender: false, followUpDelays: [120, 360] });
+            }
+          };
+          $doc.on('oneClickSnapshotVersionAutoSynced.ytps', onOcsSynced);
+          externalEventCleanup = () => {
+            try { $doc.off('oneClickSnapshotVersionAutoSynced.ytps', onOcsSynced); } catch (_) {}
+          };
+        } catch (_) { /* ignore jQuery hook failures */ }
+      }
     }
     // Mount and render immediately on frame 1 using synchronous host state so
     // TauriTavern users never see an unmounted or blank persona panel while

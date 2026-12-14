@@ -429,3 +429,142 @@ test('v1.2.6 persona library cards widen summary budget for desktop CSS multi-li
   assert.ok(css.includes('-webkit-line-clamp:6'), 'PC 端带标签人设卡片应启用 6 行省略');
   assert.ok(css.includes('font-size:11px; line-height:1.5'), '手机窄屏应保留原 11px 紧凑排版');
 });
+
+test('v1.2.15 one-click-snapshot persona version switching: 同步版本切换指纹、渲染版本徽标、回显收藏态与清草稿', async () => {
+  const {
+    readExternalPersonaVersion,
+    readExternalPersonaTags,
+    readLiveNativePersonaSignature,
+  } = await import('../adapter.js');
+
+  const ctx = {
+    powerUserSettings: {
+      personas: { 'liuli.png': '琉璃' },
+      persona_descriptions: {
+        'liuli.png': { description: '实际年龄：23岁\n副本年龄：17岁', title: '学院副本', position: 0, depth: 2, role: 0 },
+      },
+      default_persona: 'liuli.png',
+    },
+    user_avatar: 'liuli.png',
+    tags: [
+      { id: 't_school', name: '学院副本', color: '#8f6c47' },
+      { id: 't_solo', name: '非共妻', color: '#7a5a7f' },
+    ],
+    extensionSettings: {
+      one_click_snapshot: {
+        activePersonaVersions: { 'liuli.png': 'ver_school' },
+        personaVersions: {
+          'liuli.png': [
+            { id: 'ver_school', name: '学院副本', avatarPath: '' },
+            { id: 'ver_ancient', name: '古风副本', avatarPath: '/User Avatars/liuli-ancient.png' },
+          ],
+        },
+        personaManager: {
+          meta: {
+            'liuli.png': { favorite: true, tags: ['t_school', 't_solo'] },
+          },
+        },
+      },
+    },
+  };
+
+  // 1) 非侵入读取一键快照自带的 personaManager 标签与当前激活版本
+  const extTags = readExternalPersonaTags(ctx, null);
+  assert.deepEqual(
+    extTags.byPersonaId['liuli.png'].map(t => t.name),
+    ['学院副本', '非共妻'],
+    '应无损读取 one_click_snapshot.personaManager.meta 的全局标签引用',
+  );
+  const v1 = readExternalPersonaVersion('liuli.png', ctx, null);
+  assert.equal(v1?.versionId, 'ver_school');
+  assert.equal(v1?.name, '学院副本');
+
+  const sigBefore = readLiveNativePersonaSignature(ctx, null);
+
+  // 2) 模拟一键快照切到同头像的另一个版本（setUserAvatar 因头像相同不发事件）
+  ctx.powerUserSettings.persona_descriptions['liuli.png'].description = '古风身份：江南世家大小姐';
+  ctx.powerUserSettings.persona_descriptions['liuli.png'].title = '古风副本';
+  ctx.extensionSettings.one_click_snapshot.activePersonaVersions['liuli.png'] = 'ver_ancient';
+
+  const v2 = readExternalPersonaVersion('liuli.png', ctx, null);
+  assert.equal(v2?.versionId, 'ver_ancient');
+  assert.equal(v2?.name, '古风副本');
+  assert.equal(v2?.avatarPath, '/User Avatars/liuli-ancient.png');
+
+  const sigAfter = readLiveNativePersonaSignature(ctx, null);
+  assert.notEqual(sigAfter, sigBefore, '同头像切换版本时实时签名必须立即感知差异');
+
+  // 3) UI 渲染：仅存在外部版本时展示版本徽标与版本头像，清空过期编辑草稿并回调外部触发钩子
+  let triggerNotified = 0;
+  const app = createApp({
+    actions: {
+      onExternalToolTriggered() { triggerNotified += 1; },
+    },
+  });
+  app.state = {
+    activeTab: 'current',
+    personaTags: [],
+    externalTags: extTags,
+    externalVersion: v2,
+    personaMeta: {},
+    current: {
+      scope: 'none',
+      persona: {
+        id: 'liuli.png',
+        name: '琉璃',
+        title: '古风副本',
+        description: '古风身份：江南世家大小姐',
+        avatarRef: '/User Avatars/liuli.png',
+      },
+    },
+    personas: [{ id: 'liuli.png', name: '琉璃', title: '古风副本', description: '古风身份：江南世家大小姐' }],
+    editorDraft: { id: 'liuli.png', name: '琉璃', description: '旧版本草稿' },
+  };
+  const currentHtml = app.current();
+  assert.ok(currentHtml.includes('ytps-ext-version-badge'), '存在生效外部版本时卡片顶栏应展示版本徽标');
+  assert.ok(currentHtml.includes('版本 · 古风副本'));
+  assert.ok(currentHtml.includes('/User Avatars/liuli-ancient.png'), '版本自带头像路径时应同步显示');
+
+  // 未安装一键快照时零徽标变化
+  app.state.externalVersion = null;
+  assert.equal(app.current().includes('ytps-ext-version-badge'), false, '无外部版本时零额外元素');
+
+  // 清空指定人设过期编辑草稿
+  app.clearEditorDraftForPersona('liuli.png');
+  assert.equal(app.state.editorDraft, null, '切版本后应清除该人设的过期编辑草稿');
+
+  // 点击外部工具按钮（含收藏态高亮）触发回调
+  const prevDoc = globalThis.document;
+  try {
+    let favClicks = 0;
+    const favBtn = {
+      id: 'ocs_persona_favorite',
+      tagName: 'DIV',
+      className: 'menu_button fa-solid fa-star ocs-persona-fav-on',
+      classList: { contains: c => ['menu_button', 'fa-solid', 'fa-star', 'ocs-persona-fav-on'].includes(c) },
+      style: {},
+      getAttribute: k => (k === 'title' ? '收藏此用户角色' : ''),
+      click() { favClicks += 1; },
+    };
+    const controlsBox = { children: [favBtn] };
+    globalThis.document = {
+      querySelector: sel => (sel === '#persona-management-block' ? { querySelectorAll: () => [controlsBox] } : null),
+      querySelectorAll: sel => (sel.includes('persona_controls_buttons_block') ? [controlsBox] : []),
+      getElementById: id => (id === 'ocs_persona_favorite' ? favBtn : null),
+    };
+    const fakeBtn = {
+      dataset: { action: 'trigger-external-tool', extKey: 'ocs_persona_favorite' },
+      closest: () => fakeBtn,
+    };
+    app.host = { querySelectorAll: () => [controlsBox] };
+    app.root = { contains: node => node === fakeBtn };
+    const tools = app.discoverExternalPersonaTools();
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0].isActive, true, 'ocs-persona-fav-on 收藏激活态应映射到人设馆按钮');
+    await app.onClick({ target: fakeBtn, preventDefault() {}, stopPropagation() {} });
+    assert.equal(favClicks, 1);
+    assert.equal(triggerNotified, 1, '触发外部人设按钮后应通知主控制器监听弹窗关闭与版本同步');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

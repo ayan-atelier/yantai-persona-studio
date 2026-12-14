@@ -69,7 +69,7 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -159,6 +159,7 @@ class App {
       personaGroups: Array.isArray(s.personaGroups || data.personaGroups) ? (s.personaGroups || data.personaGroups) : this.state.personaGroups || [],
       personaTags: Array.isArray(s.personaTags || data.personaTags) ? (s.personaTags || data.personaTags) : this.state.personaTags || [],
       externalTags: data.externalTags && typeof data.externalTags === 'object' ? data.externalTags : (this.state.externalTags || { byPersonaId: {}, catalog: [] }),
+      externalVersion: data.externalVersion !== undefined ? (data.externalVersion || null) : (this.state.externalVersion || null),
       personaMeta: s.personaMeta || data.personaMeta || this.state.personaMeta || {},
       personas,
       gallery: s.gallery || [],
@@ -177,6 +178,13 @@ class App {
     if (!this.state.suggestions?.length && !this.state.aiSessionFresh) this.state.suggestions = this.state.drafts[0]?.candidates || [];
     if (this.root) this.render();
     return this;
+  }
+  clearEditorDraftForPersona(id) {
+    const wanted = String(id || '').trim();
+    if (!wanted) return;
+    if (this.state.editorDraft && String(this.state.editorDraft.id || '').trim() === wanted) {
+      this.state.editorDraft = null;
+    }
   }
   call(name, ...args) { const fn = this.options.actions?.[name]; if (typeof fn !== 'function') return Promise.resolve(); try { return Promise.resolve(fn(...args)); } catch (error) { this.options.report?.(error.message || String(error), 'error'); return Promise.reject(error); } }
   sourceLabel(scope) { return ({ session: '未绑定', chat: '当前存档', card: '当前角色卡', global: '当前默认', none: '未绑定' }[scope] || '未绑定'); }
@@ -218,8 +226,14 @@ class App {
         const iconClass = faIcon
           ? ((faStyle || 'fa-solid') + ' ' + faIcon)
           : (innerIcon?.className ? String(innerIcon.className) : 'fa-solid fa-puzzle-piece');
+        const isActive = Boolean(
+          node.classList?.contains?.('ocs-persona-fav-on')
+          || node.classList?.contains?.('active')
+          || node.classList?.contains?.('selected')
+          || node.getAttribute?.('aria-pressed') === 'true',
+        );
         this._externalToolEls.set(key, node);
-        found.push({ key, id, title: rawTitle, label, iconClass });
+        found.push({ key, id, title: rawTitle, label, iconClass, isActive });
       }
     }
     return found;
@@ -229,7 +243,7 @@ class App {
     const tab = this.state.activeTab || 'current';
     const externalTools = this.discoverExternalPersonaTools();
     const extBarHtml = externalTools.length > 0
-      ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
+      ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn' + (tool.isActive ? ' is-active' : '') + '" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"' + (tool.isActive ? ' aria-pressed="true"' : '') + '><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
       : '';
     // The host already provides the surrounding persona-management title.
     // Keep this takeover focused on the four working tabs instead of adding a
@@ -275,7 +289,12 @@ class App {
     const name = p.name || '尚未选择人设';
     const desc = p.description || '暂无描述';
     const rows = [['global', '默认'], ['card', '当前角色卡'], ['chat', '当前存档']];
-    const curFallback = galleryFallbackUrl(p.avatarRef, 'persona');
+    const extVersion = this.state.externalVersion && typeof this.state.externalVersion === 'object' ? this.state.externalVersion : null;
+    const displayAvatarRef = extVersion?.avatarPath || p.avatarRef || '';
+    const curFallback = extVersion?.avatarPath ? (p.avatarRef || galleryFallbackUrl(p.avatarRef, 'persona')) : galleryFallbackUrl(p.avatarRef, 'persona');
+    const extVersionBadgeHtml = extVersion?.name
+      ? ' <span class="ytps-ext-version-badge" title="当前生效版本（第三方版本管理）">版本 · ' + esc(short(extVersion.name, 16)) + '</span>'
+      : '';
     const curTags = this.personaTagsFor(p);
     const curTagsHtml = curTags.length
       ? '<div class="ytps-row-tags ytps-current-tags" role="list" aria-label="人设标签">' + curTags.map(tag => this.renderTagPill(tag, { staticPill: true })).join('') + '</div>'
@@ -287,7 +306,7 @@ class App {
     const expandBtnHtml = canPreviewCurrent
       ? '<button type="button" class="ytps-icon-btn ytps-current-expand-btn" data-action="preview-persona" data-id="' + esc(p.id) + '" title="全屏完整浏览这份人设" aria-label="全屏浏览"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>'
       : '';
-    return '<div class="ytps-current"><div class="ytps-current-avatar' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '>' + (p.avatarRef ? '<img src="' + esc(p.avatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-current-head"><div class="ytps-current-title-wrap' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + '</div><h2>' + esc(name) + '</h2></div>' + expandBtnHtml + '</div>' + curTagsHtml + '<div class="ytps-current-desc" tabindex="0" aria-label="当前人设设定全文">' + esc(desc) + '</div></div></div>' +
+    return '<div class="ytps-current"><div class="ytps-current-avatar' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '>' + (displayAvatarRef ? '<img src="' + esc(displayAvatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-current-head"><div class="ytps-current-title-wrap' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + extVersionBadgeHtml + '</div><h2>' + esc(name) + '</h2></div>' + expandBtnHtml + '</div>' + curTagsHtml + '<div class="ytps-current-desc" tabindex="0" aria-label="当前人设设定全文">' + esc(desc) + '</div></div></div>' +
       '<div class="ytps-section-title ytps-binding-head"><strong>绑定到：</strong><button type="button" class="ytps-btn ytps-quiet ytps-sync-chat-btn" data-action="sync-chat-persona" title="已开聊时：将当前人设名与头像同步到本对话所有历史用户发言；停在开场白第 0 楼时：按新人设名刷新开场白里的 {{user}}（保留当前开场白分支）"><i class="fa-solid fa-rotate" aria-hidden="true"></i> 同步到本对话</button></div>' +
       '<div class="ytps-binding-grid" role="group" aria-label="绑定到">' + rows.map(([scope, label]) => { const active = this.state.current?.scope === scope; return '<button class="ytps-choice ' + (active ? 'is-active' : '') + '" data-action="bind-current" data-scope="' + scope + '" data-mode="' + (active ? 'none' : 'bind') + '" aria-pressed="' + active + '" title="' + (active ? '再次点击解除绑定' : '绑定到' + label) + '">' + label + (active ? ' <i class="fa-solid fa-link" aria-hidden="true"></i>' : '') + '</button>'; }).join('') + '</div>';
   }
@@ -1066,6 +1085,7 @@ class App {
       const target = this._externalToolEls?.get(key) || (key ? document.getElementById?.(key) : null);
       if (target && typeof target.click === 'function') {
         target.click();
+        this.call('onExternalToolTriggered', key, String(target.id || '')).catch(() => {});
       } else {
         this.options.report?.('未找到该第三方插件按钮，请刷新后重试。', 'warning');
       }

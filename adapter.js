@@ -551,7 +551,130 @@ export function readExternalPersonaTags(context = getStContext(), scriptMod = ca
     }
   }
 
+  // Non-destructively support One-click Snapshot's built-in personaManager tags
+  // (`extensionSettings.one_click_snapshot.personaManager.meta[avatarId].tags`, referencing global `tags`).
+  const ocsMeta = ext.one_click_snapshot?.personaManager?.meta;
+  const globalTags = Array.isArray(context?.tags)
+    ? context.tags
+    : (Array.isArray(scriptMod?.tags) ? scriptMod.tags : (Array.isArray(globalThis.tags) ? globalThis.tags : null));
+  if (ocsMeta && typeof ocsMeta === 'object' && !Array.isArray(ocsMeta) && Array.isArray(globalTags) && globalTags.length) {
+    const globalTagById = new Map();
+    for (const rawTag of globalTags) {
+      if (!rawTag || typeof rawTag !== 'object') continue;
+      const name = String(rawTag.name || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').slice(0, 24);
+      if (!name) continue;
+      const idKey = rawTag.id !== undefined && rawTag.id !== null ? String(rawTag.id) : '';
+      if (!idKey) continue;
+      globalTagById.set(idKey, { name, color: normalizeTagColor(rawTag.color, name), source: 'one-click-snapshot' });
+    }
+    for (const [avatarIdRaw, record] of Object.entries(ocsMeta)) {
+      const avatarId = String(avatarIdRaw || '').trim();
+      const tagIds = Array.isArray(record?.tags) ? record.tags : null;
+      if (!avatarId || !tagIds?.length) continue;
+      const list = byPersonaId[avatarId] || (byPersonaId[avatarId] = []);
+      const existingLower = new Set(list.map(t => t.name.toLocaleLowerCase()));
+      for (const tid of tagIds) {
+        if (tid === null || tid === undefined) continue;
+        const resolved = globalTagById.get(String(tid).trim());
+        if (!resolved) continue;
+        const lower = resolved.name.toLocaleLowerCase();
+        if (!existingLower.has(lower)) {
+          existingLower.add(lower);
+          list.push(resolved);
+        }
+        if (!catalogByKey.has(lower)) {
+          catalogByKey.set(lower, resolved);
+        }
+      }
+    }
+  }
+
   return { byPersonaId, catalog: [...catalogByKey.values()] };
+}
+
+function sanitizeExternalAvatarPath(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 1024) return '';
+  if (/^(?:javascript|vbscript|data):/i.test(raw)) return '';
+  return raw;
+}
+
+/**
+ * Non-destructively read the active external persona version (e.g. from
+ * `dream-ice/sillytavern-one-click-snapshot`) for a persona avatar id.
+ */
+export function readExternalPersonaVersion(personaId = '', context = getStContext(), api = null) {
+  const targetId = String(personaId || currentNativeId(context, api) || '').trim();
+  if (!targetId) return null;
+  const ext = context?.extensionSettings && typeof context.extensionSettings === 'object'
+    ? context.extensionSettings
+    : {};
+  const ocs = ext.one_click_snapshot && typeof ext.one_click_snapshot === 'object'
+    ? ext.one_click_snapshot
+    : null;
+  if (ocs) {
+    const activeVersionId = String(ocs.activePersonaVersions?.[targetId] || '').trim();
+    const versionList = Array.isArray(ocs.personaVersions?.[targetId]) ? ocs.personaVersions[targetId] : [];
+    const matched = activeVersionId
+      ? versionList.find(item => String(item?.id || '').trim() === activeVersionId) || null
+      : null;
+    if (matched) {
+      let avatarPath = '';
+      const hasGallery = Array.isArray(ext.userGalleryImages) && ext.userGalleryImages.length > 0;
+      if (hasGallery) {
+        const theme = String(globalThis.document?.getElementById?.('themes')?.value || 'default');
+        const bound = ext.avatarThemeBindings?.[theme]?.[targetId];
+        const cropped = bound ? ext.avatarThemeCrops?.[theme]?.[targetId]?.[bound] : '';
+        avatarPath = sanitizeExternalAvatarPath(cropped || bound || '');
+      } else {
+        avatarPath = sanitizeExternalAvatarPath(matched.avatarPath || '');
+      }
+      return {
+        source: 'one_click_snapshot',
+        versionId: activeVersionId,
+        name: String(matched.name || '').trim(),
+        avatarPath,
+      };
+    }
+  }
+  const activeId = String(currentNativeId(context, api) || '').trim();
+  if (activeId && activeId === targetId && typeof globalThis.document !== 'undefined') {
+    const hintText = String(globalThis.document.getElementById?.('one_click_snapshot_persona_version_hint')?.textContent || '').trim();
+    if (hintText) {
+      return {
+        source: 'one_click_snapshot',
+        versionId: '',
+        name: hintText,
+        avatarPath: '',
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Compact deterministic fingerprint of the live native persona + external
+ * active version so silent mutations (such as same-avatar version switches
+ * where SillyTavern's setUserAvatar returns early without emitting events)
+ * can be detected accurately.
+ */
+export function readLiveNativePersonaSignature(context = getStContext(), api = null) {
+  const native = readNativePersona(context, api);
+  const id = String(native?.id || '').trim();
+  const extVer = id ? readExternalPersonaVersion(id, context, api) : null;
+  return JSON.stringify([
+    id,
+    String(native?.name || ''),
+    String(native?.title || ''),
+    String(native?.description || ''),
+    String(native?.lorebook || ''),
+    native?.position ?? null,
+    native?.depth ?? null,
+    native?.role ?? null,
+    String(extVer?.versionId || ''),
+    String(extVer?.name || ''),
+    String(extVer?.avatarPath || ''),
+  ]);
 }
 
 function avatarFileName(value) {
@@ -2420,6 +2543,6 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     renameNativeTransferLabels(true);
     renameNativePersonaHeader(true);
   };
-  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
+  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
 }
 export { nativeApi, normalizeBinding, normalizeChatMessages, worldNamesForContext };
