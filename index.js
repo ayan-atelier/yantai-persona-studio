@@ -4,12 +4,12 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.15';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.16';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.15';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.16';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.15';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.12';
+import * as uiModule from './ui.js?v=1.2.16';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.16';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
 (async () => {
@@ -363,7 +363,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
     // Persona folders belong to the extension organiser rather than the
     // native persona store.  A missing groupId deliberately means “未分类”,
     // so older settings remain compatible without a migration pass.
-    return { version: 3, enabled: true, personaMeta: {}, personaGroups: [], personaTags: [], gallery: [], galleryRemoved: {}, starterGallerySeeded: false, assistantThreads: {}, assistantGlobalClearedAt: 0, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplateUpdatedAt: 0, assistantTemplates: [], assistantTemplatesRemoved: {}, assistantVibeChips: null, assistantVibeChipsUpdatedAt: 0, ui: { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] } };
+    return { version: 3, enabled: true, personaMeta: {}, personaGroups: [], personaTags: [], gallery: [], galleryRemoved: {}, starterGallerySeeded: false, assistantThreads: {}, assistantGlobalClearedAt: 0, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplateUpdatedAt: 0, assistantUseActivePreset: false, assistantUseActivePresetUpdatedAt: 0, assistantTemplates: [], assistantTemplatesRemoved: {}, assistantVibeChips: null, assistantVibeChipsUpdatedAt: 0, ui: { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] } };
   }
 
   function sharedState(source = state) {
@@ -617,6 +617,16 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       result.assistantTemplateUpdatedAt = Math.max(remoteTplAt, localTplAt);
     } else {
       result.assistantTemplateId = String(remote.assistantTemplateId || local.assistantTemplateId || 'auto').trim() || 'auto';
+    }
+    const remotePresetAt = Number(remote.assistantUseActivePresetUpdatedAt || 0);
+    const localPresetAt = Number(local.assistantUseActivePresetUpdatedAt || 0);
+    if (remotePresetAt > 0 || localPresetAt > 0) {
+      result.assistantUseActivePreset = remotePresetAt >= localPresetAt
+        ? Boolean(remote.assistantUseActivePreset)
+        : Boolean(local.assistantUseActivePreset);
+      result.assistantUseActivePresetUpdatedAt = Math.max(remotePresetAt, localPresetAt);
+    } else {
+      result.assistantUseActivePreset = Boolean(remote.assistantUseActivePreset ?? local.assistantUseActivePreset ?? false);
     }
     const localVibeAt = Number(local.assistantVibeChipsUpdatedAt || 0);
     const remoteVibeAt = Number(remote.assistantVibeChipsUpdatedAt || 0);
@@ -1052,8 +1062,8 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
     const current = state.assistantThreads?.[thread.id];
     return Boolean(current && String(current.id || thread.id) === String(thread.id));
   }
-  function appendAssistantTurn(thread, user, result, meta = {}) {
-    if (!thread || !String(user || '').trim() || !result || result.error) return;
+  function buildAssistantTurnRecord(user, result, meta = {}) {
+    if (!String(user || '').trim() || !result || result.error) return null;
     const answer = String(result.reply || result.summary || result.draft?.summary || '').trim();
     const candidates = Array.isArray(result.candidates) ? result.candidates : (Array.isArray(result.draft?.candidates) ? result.draft.candidates : []);
     const proposalData = candidates.map((item, index) => {
@@ -1066,14 +1076,10 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       const hooks = Array.isArray(item?.interactionHooks) ? item.interactionHooks.filter(Boolean).map(value => String(value).trim()).join('\n') : '';
       return { name, title, concept, fit, tradeoffs, persona, interactionHooks: hooks ? hooks.split('\n').filter(Boolean) : [] };
     }).filter(item => item.title || item.persona || item.concept);
-    // Keep the conversational reply separate from the reusable persona text.
-    // The UI can render and copy both candidates without turning the reply
-    // bubble into an unbounded wall of text, while the API memory retains only
-    // a compact title/concept trace for continuity.
     const memory = [answer, ...proposalData.map(item => [item.title, item.concept].filter(Boolean).join('：')).filter(Boolean)].filter(Boolean).join('\n');
-    if (!answer.trim() && !proposalData.length) return;
+    if (!answer.trim() && !proposalData.length) return null;
     const refineSourceId = String(meta?.refineSourceId || '').trim();
-    thread.turns = [...(Array.isArray(thread.turns) ? thread.turns : []), {
+    return {
       turnId: makeTurnId(),
       user: String(user).slice(0, 6000),
       assistant: answer,
@@ -1082,8 +1088,42 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       mode: String(result.mode || 'propose'),
       ...(refineSourceId ? { refineSourceId } : {}),
       at: Date.now(),
-    }];
-    thread.updatedAt = Date.now();
+    };
+  }
+  function appendAssistantTurn(thread, user, result, meta = {}) {
+    if (!thread) return;
+    const record = buildAssistantTurnRecord(user, result, meta);
+    if (!record) return;
+    thread.turns = [...(Array.isArray(thread.turns) ? thread.turns : []), record];
+    thread.updatedAt = record.at;
+  }
+  function replaceAssistantTurn(thread, targetIndex, user, result, meta = {}) {
+    if (!thread) return false;
+    const turns = Array.isArray(thread.turns) ? thread.turns : [];
+    const record = buildAssistantTurnRecord(user, result, meta);
+    if (!record) return false;
+    if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= turns.length) {
+      thread.turns = [...turns, record];
+      thread.updatedAt = record.at;
+      return true;
+    }
+    const oldTurn = turns[targetIndex];
+    const oldId = assistantTurnId(oldTurn);
+    const removedAt = Math.max(Date.now(), Number(oldTurn?.at || 0) + 1);
+    thread.turnsRemoved = { ...(thread.turnsRemoved && typeof thread.turnsRemoved === 'object' ? thread.turnsRemoved : {}), [oldId]: removedAt };
+    const nextTurns = [...turns];
+    nextTurns[targetIndex] = record;
+    thread.turns = nextTurns;
+    thread.updatedAt = Math.max(removedAt, record.at);
+    if (thread.id !== GLOBAL_ASSISTANT_THREAD_KEY && state.assistantThreads?.[GLOBAL_ASSISTANT_THREAD_KEY]) {
+      const gThread = state.assistantThreads[GLOBAL_ASSISTANT_THREAD_KEY];
+      if (Array.isArray(gThread.turns) && gThread.turns.some(item => assistantTurnId(item) === oldId)) {
+        gThread.turns = gThread.turns.filter(item => assistantTurnId(item) !== oldId);
+        gThread.turnsRemoved = { ...(gThread.turnsRemoved && typeof gThread.turnsRemoved === 'object' ? gThread.turnsRemoved : {}), [oldId]: removedAt };
+        gThread.updatedAt = removedAt;
+      }
+    }
+    return true;
   }
   function assistantContext(input = {}, snapshot = {}) {
     const includeCard = input.includeCard !== false;
@@ -2320,6 +2360,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         const thread = activeAssistantThread(target);
         const aiInput = {
           ...input,
+          useActivePreset: Boolean(input?.useActivePreset ?? state?.assistantUseActivePreset),
           templateId: String(input?.templateId || state?.assistantTemplateId || 'auto').trim() || 'auto',
           customTemplates: normalizeCustomTemplates(state?.assistantTemplates),
           vibeCatalog: normalizeVibeChips(state?.assistantVibeChips),
@@ -2351,6 +2392,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         const requestedMode = input?.mode || 'auto';
         const aiInput = {
           ...input,
+          useActivePreset: Boolean(input?.useActivePreset ?? state?.assistantUseActivePreset),
           templateId: String(input?.templateId || state?.assistantTemplateId || 'auto').trim() || 'auto',
           customTemplates: normalizeCustomTemplates(state?.assistantTemplates),
           vibeCatalog: normalizeVibeChips(state?.assistantVibeChips),
@@ -2368,7 +2410,66 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         await save({ syncGallery: false });
         return result;
       },
-      async rescueStreamedTurn({ request = '', reply = '', candidates = [], mode = 'propose', refineCurrentPersona = false } = {}) {
+      async regenerateAssistantTurn(input = {}) {
+        try { assistantAbortController?.abort(); } catch (_) {}
+        const controller = new AbortController();
+        assistantAbortController = controller;
+        const target = activeTarget();
+        const token = ++assistantGenerationToken;
+        const thread = activeAssistantThread(target);
+        const turns = Array.isArray(thread.turns) ? thread.turns : [];
+        const wantedKey = String(input?.turnKey || '').trim();
+        let idx = -1;
+        if (wantedKey) {
+          idx = turns.findIndex(turn => assistantTurnId(turn) === wantedKey || String(turn?.turnId || '') === wantedKey || String(turn?.at || '') === wantedKey);
+        }
+        if (idx < 0 && Number.isInteger(input?.turnIndex) && input.turnIndex >= 0 && input.turnIndex < turns.length) {
+          idx = input.turnIndex;
+        }
+        if (idx < 0) throw new Error('找不到要重新生成的这一轮对话。');
+        const targetTurn = turns[idx];
+        const promptText = String(targetTurn?.user || '').trim();
+        if (!promptText) throw new Error('这一轮没有对应的提问内容，无法重新生成。');
+
+        const isLatest = idx === turns.length - 1;
+        const priorHistory = turns.slice(0, idx);
+        const snapshot = await adapter.contextSnapshot({ includeWorld: input?.includeWorld === true });
+        const source = assistantContext(input, snapshot);
+        const requestedMode = idx === 0 ? 'propose' : (targetTurn.mode === 'chat' || targetTurn.mode === 'explain' ? targetTurn.mode : 'auto');
+        const aiInput = {
+          ...input,
+          request: promptText,
+          useActivePreset: Boolean(input?.useActivePreset ?? state?.assistantUseActivePreset),
+          templateId: String(input?.templateId || state?.assistantTemplateId || 'auto').trim() || 'auto',
+          customTemplates: normalizeCustomTemplates(state?.assistantTemplates),
+          vibeCatalog: normalizeVibeChips(state?.assistantVibeChips),
+          vibeTags: Array.isArray(input?.vibeTags) ? input.vibeTags : [],
+        };
+        const result = idx === 0
+          ? await ai.generateDirections({ input: aiInput, target, state, context: source, history: priorHistory, thread, mode: 'propose', onStream: input?.onStream, signal: controller.signal })
+          : await (ai.continueChat || ai.chat || ai.generateChat)({ input: aiInput, target, state, context: source, history: priorHistory, thread, mode: requestedMode, onStream: input?.onStream, signal: controller.signal });
+        if (assistantAbortController === controller) assistantAbortController = null;
+        const destination = responseDestination(target, thread);
+        if (!generationIsCurrent(destination.target, token, destination.thread)) return { ...result, __yantaiStale: true };
+        const refineSourceId = input?.refineCurrentPersona === true
+          ? String(snapshot?.currentPersona?.id || resolved()?.persona?.id || '').trim()
+          : String(targetTurn?.refineSourceId || '').trim();
+        if (isLatest) {
+          replaceAssistantTurn(destination.thread, idx, promptText, result, { refineSourceId });
+        } else {
+          appendAssistantTurn(destination.thread, promptText, result, { refineSourceId });
+        }
+        if (result?.draft) state.drafts = [{ ...result.draft, targetKey: targetKey(destination.target), target: { cardKey: destination.target.cardKey || 'no-card', legacyCardKey: destination.target.legacyCardKey || '', chatId: destination.target.chatId || 'no-chat' } }, ...state.drafts].slice(0, 20);
+        await save({ syncGallery: false });
+        return { ...result, replacedInPlace: isLatest, thread: destination.thread };
+      },
+      async setAssistantUseActivePreset(enabled = false) {
+        state.assistantUseActivePreset = Boolean(enabled);
+        state.assistantUseActivePresetUpdatedAt = Date.now();
+        await save({ syncGallery: false });
+        return state.assistantUseActivePreset;
+      },
+      async rescueStreamedTurn({ request = '', reply = '', candidates = [], mode = 'propose', refineCurrentPersona = false, replaceTurnIndex = -1, replaceTurnKey = '' } = {}) {
         const cleanReq = String(request || '').trim();
         const cleanReply = String(reply || '').trim();
         const cleanCandidates = Array.isArray(candidates) ? candidates.filter(c => c && (c.persona || c.title || c.concept)) : [];
@@ -2376,9 +2477,21 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         const target = activeTarget();
         const thread = activeAssistantThread(target);
         const refineSourceId = refineCurrentPersona === true ? String(resolved()?.persona?.id || '').trim() : '';
-        appendAssistantTurn(thread, cleanReq, { mode, reply: cleanReply, candidates: cleanCandidates }, { refineSourceId });
+        const turns = Array.isArray(thread.turns) ? thread.turns : [];
+        let targetIdx = -1;
+        if (replaceTurnKey) {
+          targetIdx = turns.findIndex(t => assistantTurnId(t) === replaceTurnKey || String(t?.turnId || '') === replaceTurnKey || String(t?.at || '') === replaceTurnKey);
+        }
+        if (targetIdx < 0 && Number.isInteger(replaceTurnIndex) && replaceTurnIndex >= 0 && replaceTurnIndex < turns.length) {
+          targetIdx = replaceTurnIndex;
+        }
+        if (targetIdx >= 0 && targetIdx === turns.length - 1) {
+          replaceAssistantTurn(thread, targetIdx, cleanReq, { mode, reply: cleanReply, candidates: cleanCandidates }, { refineSourceId });
+        } else {
+          appendAssistantTurn(thread, cleanReq, { mode, reply: cleanReply, candidates: cleanCandidates }, { refineSourceId });
+        }
         await save({ syncGallery: false });
-        return { ok: true, candidates: cleanCandidates };
+        return { ok: true, candidates: cleanCandidates, thread };
       },
       async setAssistantTemplate(templateId = 'auto') {
         const cleanId = String(templateId || 'auto').trim() || 'auto';

@@ -2504,6 +2504,8 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     assistantActiveThreadKey: String(state?.assistantActiveThreadKey || ''),
     assistantTemplateId: String(state?.assistantTemplateId || 'auto').trim() || 'auto',
     assistantTemplateUpdatedAt: Number(state?.assistantTemplateUpdatedAt || 0) || 0,
+    assistantUseActivePreset: Boolean(state?.assistantUseActivePreset),
+    assistantUseActivePresetUpdatedAt: Number(state?.assistantUseActivePresetUpdatedAt || 0) || 0,
     assistantTemplates: Array.isArray(state?.assistantTemplates)
       ? state.assistantTemplates
           .filter(t => t && typeof t === 'object' && String(t.id || '').trim() && String(t.name || '').trim() && (String(t.skeleton || '').trim() || String(t.guide || '').trim()))

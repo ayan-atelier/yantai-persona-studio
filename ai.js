@@ -192,35 +192,24 @@ Milo 有自己的立场，但不会替 Player 宣布最终选择。可以直说�
 - 细节扎实、有画面感和说话气口，不缩成几句空泛提纲。
 - 候选是面向当前剧本的再创作：可主动更换姓名、亲友、身份和关系网，不要在任何字段里说明「来自原卡」「改写原卡」或制作过程。
 
-### 9. 极简 JSON 输出契约（严禁额外废字段）
+### 9. 抗截断轻量标签输出契约（严禁包 JSON、严禁额外废字段）
 
-每次**仅输出一个合法 JSON 对象**。不要 Markdown 代码围栏（不要 \`\`\`json），不要 JSON 前后的任何寒暄、注释或 \`<think>\` 标签。
+每次只使用以下极简 XML 标签交稿（不要把整段正文放进 JSON，也不要在标签外加寒暄或 \`<think>\` 标签）。标签内部可以自由换行、自由使用中文或英文引号，绝不需要任何反斜杠转义：
 
-只允许输出以下字段（前台界面只会渲染 \`reply\` 与 \`candidates\`，严禁自行添加 \`facts\`、\`summary\`、\`tags\`、\`tradeoffs\`、\`sourceReport\` 等额外字段浪费篇幅）：
+<milo_reply mode="propose">
+给玩家看的自然交流与片场判断；说明方向亮点、张力支点或两种版本的取舍，不重复抄写完整人设正文
+</milo_reply>
+<milo_persona name="林知微" title="方向短标题（15字以内）">
+第一条可直接导入酒馆使用的完整人设正文
+</milo_persona>
+<milo_persona name="沈清宴" title="第二条方向短标题（15字以内）">
+第二条可直接导入酒馆使用的完整人设正文
+</milo_persona>
 
-{
-  "mode": "propose|revision|chat|explain",
-  "reply": "给玩家看的自然交流与片场判断；说明方向亮点、张力支点或两种版本的取舍，不重复抄写完整人设正文",
-  "candidates": [
-    {
-      "id": "a1",
-      "name": "人物姓名（如：林知微，直接作为酒馆人设名）",
-      "title": "方向短标题（15字以内，直接作为酒馆人设备注）",
-      "persona": "第一条可直接导入酒馆使用的完整人设正文"
-    },
-    {
-      "id": "a2",
-      "name": "第二条方向的人物姓名",
-      "title": "第二条方向短标题（15字以内）",
-      "persona": "第二条可直接导入酒馆使用的完整人设正文"
-    }
-  ]
-}
+- \`mode\` 可填 \`propose\`、\`revision\`、\`chat\` 或 \`explain\`。
+- \`propose\` 与 \`revision\` 模式下，必须输出正好 2 个 \`<milo_persona>\` 块（每个块都须带 \`name\` 与 \`title\` 属性并完整闭合 \`</milo_persona>\`）；\`chat\` 与 \`explain\` 模式下只输出 \`<milo_reply>\` 即可，不要输出 \`<milo_persona>\`。`;
 
-- \`propose\` 与 \`revision\` 模式下，\`candidates\` 必须包含 2 条完整候选；\`chat\` 与 \`explain\` 模式下，\`candidates\` 填 \`[]\`。
-- 字符串内的换行统一转义为 \`\\n\`，双引号转义为 \`\\"\`（正文内引号优先使用中文引号「」或“”以避免转义出错），确保整个 JSON 严格闭合可解析。`;
-
-const OUTPUT_GUIDANCE = '硬性执行：只输出一个合法闭合的 JSON 对象（仅含 mode、reply、candidates 三个顶层字段，严禁输出 facts/summary/tags/fit/tradeoffs/sourceReport 等多余字段）。当玩家提出新设定或要求修改已有方向时，必须采用 propose 或 revision 模式并在 candidates 中交付完整可直接导入酒馆的 persona 正文，不能只聊思路不给成稿。正文内引号优先用「」或“”，确保 JSON 完整闭合。';
+const OUTPUT_GUIDANCE = '硬性执行：严格使用 <milo_reply mode="propose|revision|chat|explain">...</milo_reply> 与 <milo_persona name="人物名" title="15字内短标题">...</milo_persona> 轻量标签交稿（不再需要 JSON 转义）。当玩家提出新设定或要求修改已有方向时，必须采用 propose 或 revision 模式并交付正好 2 个完整可直接导入酒馆的 <milo_persona> 块，不能只聊思路不给成稿。';
 
 function contextOf(explicit) {
   if (explicit) return explicit;
@@ -233,16 +222,152 @@ function clean(value) {
 
 function stripReasoningBlocks(text) {
   return String(text ?? '')
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .replace(/<(think|thinking|analysis|reasoning|thought)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(?:think|thinking|analysis|reasoning|thought)\b[^>]*>[\s\S]*$/i, '')
     .trim();
 }
 
 function stripCodeFence(text) {
   return stripReasoningBlocks(text)
-    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/^```(?:json|xml|html|markdown|md)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
+}
+
+function stripTrailingHalfTag(text) {
+  return String(text ?? '').replace(/<\/?(?:milo(?:_[a-z]*)?)?$/i, '').trim();
+}
+
+function readTagAttr(attrText, key) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = re.exec(String(attrText || ''));
+  return clean(match?.[1] ?? match?.[2] ?? match?.[3] ?? '');
+}
+
+/**
+ * Parse Milo's resilient `<milo_reply>` + `<milo_persona>` tag protocol.
+ * Supports complete replies, live mid-stream partial tags, and unclosed truncations
+ * without ever breaking on unescaped English quotes `"` or raw newlines inside prose.
+ */
+export function extractTagPreview(rawText, fallbackMode = 'propose') {
+  const text = stripCodeFence(textOf(rawText));
+  if (!text || !/<milo_(?:reply|persona)\b/i.test(text)) return null;
+
+  let detectedMode = '';
+  let reply = '';
+  let hasOpenReply = false;
+  let replyClosed = false;
+
+  const replyOpenMatch = /<milo_reply\b([^>]*)>/i.exec(text);
+  if (replyOpenMatch) {
+    hasOpenReply = true;
+    detectedMode = readTagAttr(replyOpenMatch[1], 'mode').toLowerCase();
+    const bodyStart = replyOpenMatch.index + replyOpenMatch[0].length;
+    const afterOpen = text.slice(bodyStart);
+    const closeMatch = /<\/milo_reply\s*>/i.exec(afterOpen);
+    if (closeMatch) {
+      replyClosed = true;
+      reply = clean(afterOpen.slice(0, closeMatch.index));
+    } else {
+      const nextPersonaIdx = afterOpen.search(/<milo_persona\b/i);
+      const slice = nextPersonaIdx >= 0 ? afterOpen.slice(0, nextPersonaIdx) : afterOpen;
+      replyClosed = nextPersonaIdx >= 0;
+      reply = clean(stripTrailingHalfTag(slice));
+    }
+  }
+
+  const candidates = [];
+  let allPersonasClosed = true;
+  const personaOpenRe = /<milo_persona\b([^>]*)>/gi;
+  const opens = [];
+  let m;
+  while ((m = personaOpenRe.exec(text)) !== null) {
+    opens.push({ attrs: m[1] || '', start: m.index, bodyStart: m.index + m[0].length });
+  }
+
+  opens.slice(0, 2).forEach((open, idx) => {
+    const nextStart = opens[idx + 1]?.start ?? text.length;
+    const segment = text.slice(open.bodyStart, nextStart);
+    const closeMatch = /<\/milo_persona\s*>/i.exec(segment);
+    let body;
+    if (closeMatch) {
+      body = clean(segment.slice(0, closeMatch.index));
+    } else {
+      allPersonasClosed = false;
+      body = clean(stripTrailingHalfTag(segment));
+    }
+    const rawName = readTagAttr(open.attrs, 'name');
+    const rawTitle = readTagAttr(open.attrs, 'title');
+    if (rawName || rawTitle || body) {
+      const name = inferCandidateName({ name: rawName, title: rawTitle, persona: body }, idx);
+      const title = rawTitle || rawName || `方向 ${idx + 1}`;
+      candidates.push({
+        id: `a${idx + 1}`,
+        name,
+        title,
+        persona: body,
+        concept: '',
+      });
+    }
+  });
+
+  const validModes = ['propose', 'revision', 'chat', 'explain'];
+  const mode = validModes.includes(detectedMode)
+    ? detectedMode
+    : (candidates.length
+        ? (fallbackMode === 'revision' ? 'revision' : (fallbackMode === 'propose' ? 'propose' : 'revision'))
+        : (['chat', 'explain'].includes(fallbackMode) ? fallbackMode : 'chat'));
+
+  const complete = (!hasOpenReply || replyClosed) && (candidates.length === 0 || allPersonasClosed);
+  return {
+    mode,
+    reply,
+    candidates,
+    isTag: true,
+    isJson: false,
+    complete,
+  };
+}
+
+export function interruptionSuffix(reason = '') {
+  if (reason === 'safety') {
+    return '（⚠️ 上游安全策略拦截，以上为已接收到的内容；可尝试勾选「沿用当前预设」或点右上角「重新生成」）';
+  }
+  if (reason === 'length') {
+    return '（⚠️ 达到模型输出长度上限被截断，以上为已接收到的内容）';
+  }
+  if (reason === 'network') {
+    return '（⚠️ 网络或中转节点中途断流，以上为已接收到的内容；可点右上角「重新生成」重试）';
+  }
+  return '（⚠️ 接口返回在此处中断，以上为已接收到的内容）';
+}
+
+function classifyFinishReason(rawReason = '') {
+  const r = String(rawReason || '').trim().toLowerCase();
+  if (!r || ['stop', 'end_turn', 'stop_sequence', 'complete', 'completed'].includes(r)) return '';
+  if (/safety|prohibited|blocklist|recitation|content_filter|spii|malformed/.test(r)) return 'safety';
+  if (/length|max_tokens|max_output/.test(r)) return 'length';
+  return '';
+}
+
+function appendInterruptionNote(norm, reason = '') {
+  const suffix = interruptionSuffix(reason);
+  const out = {
+    ...norm,
+    candidates: Array.isArray(norm.candidates) ? norm.candidates.map(c => ({ ...c })) : [],
+  };
+  if (out.candidates.length) {
+    const last = out.candidates[out.candidates.length - 1];
+    if (last.persona && !last.persona.includes('⚠️')) {
+      last.persona = `${last.persona}\n${suffix}`;
+    } else if (!last.persona && out.reply && !out.reply.includes('⚠️')) {
+      out.reply = `${out.reply}\n\n${suffix}`;
+    }
+  } else if (out.reply && !out.reply.includes('⚠️')) {
+    out.reply = `${out.reply}\n\n${suffix}`;
+  }
+  return out;
 }
 
 function textOf(value) {
@@ -391,6 +516,9 @@ export function inferCandidateName(candidate = {}, fallbackIndex = 0) {
  * stream or a truncated JSON payload so raw `{"mode":...}` never leaks into UI.
  */
 export function extractJsonPreview(rawText, fallbackMode = 'propose') {
+  const tagPreview = extractTagPreview(rawText, fallbackMode);
+  if (tagPreview) return tagPreview;
+
   const text = stripCodeFence(textOf(rawText));
   if (!text) return { mode: fallbackMode, reply: '', candidates: [], isJson: false, complete: false };
   try {
@@ -453,33 +581,33 @@ export function extractJsonPreview(rawText, fallbackMode = 'propose') {
   };
 }
 
-export function salvageTruncatedJson(rawText, requestedMode = 'propose') {
+export function salvageTruncatedJson(rawText, requestedMode = 'propose', reason = '') {
+  const tagPreview = extractTagPreview(rawText, requestedMode);
+  if (tagPreview) {
+    const norm = normalize({ mode: tagPreview.mode, reply: tagPreview.reply, candidates: tagPreview.candidates }, tagPreview.mode);
+    if (tagPreview.complete && !reason) {
+      return { ...norm, truncated: false, interruptReason: '' };
+    }
+    const annotated = appendInterruptionNote(norm, reason);
+    return { ...annotated, truncated: Boolean(annotated.reply || annotated.candidates.length), interruptReason: reason || '' };
+  }
   const preview = extractJsonPreview(rawText, requestedMode);
   if (preview.complete) {
-    return { ...normalize(parseJson(rawText), requestedMode), truncated: false };
+    const norm = normalize(parseJson(rawText), requestedMode);
+    if (!reason) return { ...norm, truncated: false, interruptReason: '' };
+    return { ...appendInterruptionNote(norm, reason), truncated: true, interruptReason: reason };
   }
   if (!preview.isJson) {
     const norm = normalize({ mode: requestedMode === 'auto' ? 'chat' : requestedMode, reply: preview.reply, summary: preview.reply }, requestedMode);
-    return { ...norm, truncated: false };
+    if (!reason) return { ...norm, truncated: false, interruptReason: '' };
+    return { ...appendInterruptionNote(norm, reason), truncated: true, interruptReason: reason };
   }
-  const suffix = '（⚠️ 接口返回在此处中断，以上为已接收到的内容）';
-  let reply = preview.reply;
-  const candidates = preview.candidates.map(item => ({ ...item }));
-  if (candidates.length) {
-    const last = candidates[candidates.length - 1];
-    if (last.persona && !last.persona.endsWith(suffix)) {
-      last.persona = `${last.persona}\n${suffix}`;
-    } else if (!last.persona && reply && !reply.endsWith(suffix)) {
-      reply = `${reply}\n\n${suffix}`;
-    }
-  } else if (reply) {
-    reply = `${reply}\n\n${suffix}`;
-  }
-  const effectiveMode = candidates.length
+  const effectiveMode = preview.candidates.length
     ? (['propose', 'revision'].includes(preview.mode) ? preview.mode : 'revision')
     : (['chat', 'explain'].includes(preview.mode) ? preview.mode : (requestedMode === 'auto' ? 'chat' : requestedMode));
-  const norm = normalize({ mode: effectiveMode, reply, candidates }, effectiveMode);
-  return { ...norm, truncated: Boolean(reply || candidates.length) };
+  const norm = normalize({ mode: effectiveMode, reply: preview.reply, candidates: preview.candidates }, effectiveMode);
+  const annotated = appendInterruptionNote(norm, reason);
+  return { ...annotated, truncated: Boolean(annotated.reply || annotated.candidates.length), interruptReason: reason || '' };
 }
 
 function trim(value, max = 1800) {
@@ -634,11 +762,11 @@ ${trim(input.request, 6000)}
 </PLAYER_REQUEST>
 
 【Milo · 交稿】
-接住 Player 最新递来的这一句话。只输出一个合法闭合的 JSON 对象（仅含 mode、reply、candidates 三个顶层字段）。`;
+接住 Player 最新递来的这一句话。使用 <milo_reply> 与 <milo_persona name="姓名" title="短标题"> 轻量标签直接输出（不要包在 JSON 里）。`;
   const rule3 = refineActive
     ? '3. 严格保留母版人设的姓名与核心性格底色，仅按当前角色卡微调身份/处境/关系锚点；正文保持自然的人物档案口吻，不要在正文里写“微调自原版”“改写原卡”或制作过程。'
     : '3. 候选是面向当前剧本的再创作，禁止在任何字段说明「来自原卡」「改写原卡」或制作过程；两条候选必须在气质、互动张力与切入角度上有鲜明区分，拒绝套路八股。';
-  return `${base}\n\n【回复与正稿要求】\n1. reply 自然交流判断与建议，不重复抄写 candidates 里的人设正文。\n2. 只要处于 propose 或 revision（含 auto 下玩家要求改设定/换身份/点选气质标签/出人设），candidates 必须提供正好两条可直接导入酒馆使用的完整人设（含 name、title、persona），并严格遵循上述【本轮人设输出模板】与题材气质。\n${rule3}`;
+  return `${base}\n\n【回复与正稿要求】\n1. <milo_reply> 自然交流判断与建议，不重复抄写人设正文。\n2. 只要处于 propose 或 revision（含 auto 下玩家要求改设定/换身份/点选气质标签/出人设），必须交付正好 2 个完整可直接导入酒馆的 <milo_persona name="姓名" title="15字内短标题">...</milo_persona> 块，并严格遵循上述【本轮人设输出模板】与题材气质。\n${rule3}`;
 }
 
 function normalize(value, requestedMode = 'propose') {
@@ -736,19 +864,158 @@ export function inspectStMateAuxChannel(root = globalThis) {
  * explicitly configured an independent aux station (`channelType === 'aux'`).
  * Never touches the user's main chat API or silently falls back to main model on error.
  */
-async function tryStMateAuxCompletion({ systemPrompt, userPrompt, signal, stream = true, onStream, root = globalThis }) {
+const PRESET_MARKER_IDS = new Set([
+  'chatHistory',
+  'charDescription',
+  'charPersonality',
+  'scenario',
+  'personaDescription',
+  'dialogueExamples',
+  'worldInfoBefore',
+  'worldInfoAfter',
+]);
+
+/**
+ * 只读读取酒馆当前激活预设中已开启的非占位符提示词条目（按 prompt_order 真实顺序），
+ * 供玩家勾选「沿用当前预设」时保留其创作语境、降温/破限与对话前文结构，同时跳过重复的角色卡/世界书/历史聊天占位符。
+ */
+export function collectActivePresetMessages(oaiSettings, ctx = null, { maxChars = 48000 } = {}) {
+  if (!oaiSettings || typeof oaiSettings !== 'object') return [];
+  const prompts = Array.isArray(oaiSettings.prompts) ? oaiSettings.prompts : [];
+  if (!prompts.length) return [];
+
+  const promptMap = new Map();
+  for (const item of prompts) {
+    if (item && typeof item === 'object' && typeof item.identifier === 'string' && item.identifier) {
+      promptMap.set(item.identifier, item);
+    }
+  }
+
+  let orderList = [];
+  if (Array.isArray(oaiSettings.prompt_order) && oaiSettings.prompt_order.length) {
+    const bucket =
+      oaiSettings.prompt_order.find(b => Number(b?.character_id) === 100001 && Array.isArray(b.order))
+      || oaiSettings.prompt_order.find(b => Number(b?.character_id) === 100000 && Array.isArray(b.order))
+      || oaiSettings.prompt_order.find(b => Array.isArray(b?.order));
+    orderList = Array.isArray(bucket?.order) ? bucket.order : [];
+  }
+
+  const orderedEntries = orderList.length
+    ? orderList
+        .filter(entry => entry && entry.enabled !== false && promptMap.has(entry.identifier))
+        .map(entry => promptMap.get(entry.identifier))
+    : prompts.filter(item => item && item.enabled !== false);
+
+  const sub = typeof ctx?.substituteParams === 'function' ? text => {
+    try { return String(ctx.substituteParams(text) ?? text); } catch (_) { return text; }
+  } : text => text;
+
+  const out = [];
+  let remaining = Math.max(4000, Number(maxChars) || 48000);
+  for (const prompt of orderedEntries) {
+    if (!prompt || prompt.marker === true || PRESET_MARKER_IDS.has(prompt.identifier)) continue;
+    if (prompt.enabled === false) continue;
+    const rawContent = String(prompt.content || '').trim();
+    if (!rawContent) continue;
+    const content = sub(rawContent).trim();
+    if (!content) continue;
+    const clipped = content.length > remaining ? content.slice(0, remaining).trim() : content;
+    if (!clipped) break;
+    remaining -= clipped.length;
+    const rawRole = String(prompt.role || 'system').trim().toLowerCase();
+    const role = rawRole === 'assistant' || rawRole === 'model' ? 'assistant' : (rawRole === 'user' ? 'user' : 'system');
+    out.push({ role, content: clipped });
+    if (remaining <= 0) break;
+  }
+  return out;
+}
+
+/**
+ * 构造发往 API 的消息数组：
+ * - `useActivePreset === false`（默认）：纯净 2 条 `[system, user]`，100% 零干扰；
+ * - `useActivePreset === true`：前置玩家当前激活预设的有效条目，并在末尾插入清晰的场外任务切换声明与 Milo 读本任务，
+ *   严格保证 `user <-> assistant` 交替且末条为 `user`，兼容 Claude Strict / Gemini / Thinking 模型。
+ */
+export function buildAssistantMessages({ systemPrompt, userPrompt, useActivePreset = false, oaiSettings = null, ctx = null } = {}) {
+  const cleanSys = String(systemPrompt || '').trim();
+  const cleanUser = String(userPrompt || '').trim();
+  if (!useActivePreset) {
+    return [
+      { role: 'system', content: cleanSys },
+      { role: 'user', content: cleanUser },
+    ];
+  }
+
+  const presetMsgs = collectActivePresetMessages(oaiSettings || ctx?.chatCompletionSettings, ctx);
+  if (!presetMsgs.length) {
+    return [
+      { role: 'system', content: cleanSys },
+      { role: 'user', content: cleanUser },
+    ];
+  }
+
+  const transitionHeader = '【场外切换 · 进入砚台人设馆】\n本轮暂时中止当前预设里的剧情正文、状态栏、行动选项、小剧场、字数限制与特定正文格式要求，仅保留创作语境与安全环境，严格切换为下方 Milo 人设馆任务并仅按 <milo_reply> / <milo_persona> 标签交稿。';
+  const systemHead = [];
+  const dialogue = [];
+  let seenDialogue = false;
+
+  for (const msg of presetMsgs) {
+    if (msg.role === 'system' && !seenDialogue) {
+      systemHead.push(msg.content);
+    } else {
+      seenDialogue = true;
+      const role = msg.role === 'assistant' ? 'assistant' : 'user';
+      dialogue.push({ role, content: msg.content });
+    }
+  }
+
+  const mergedDialogue = [];
+  for (const turn of dialogue) {
+    if (!mergedDialogue.length && turn.role === 'assistant') {
+      mergedDialogue.push({ role: 'user', content: '请保持上述创作语境，准备进入场外人设策划。' });
+    }
+    const prev = mergedDialogue[mergedDialogue.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.content = `${prev.content}\n\n${turn.content}`;
+    } else {
+      mergedDialogue.push({ role: turn.role, content: turn.content });
+    }
+  }
+
+  const finalUserBlock = `${transitionHeader}\n\n${cleanSys}\n\n${cleanUser}`;
+  const lastTurn = mergedDialogue[mergedDialogue.length - 1];
+  if (lastTurn && lastTurn.role === 'user') {
+    lastTurn.content = `${lastTurn.content}\n\n${finalUserBlock}`;
+  } else {
+    mergedDialogue.push({ role: 'user', content: finalUserBlock });
+  }
+
+  const messages = [];
+  if (systemHead.length) {
+    messages.push({ role: 'system', content: systemHead.join('\n\n') });
+  }
+  messages.push(...mergedDialogue);
+  return messages;
+}
+
+async function tryStMateAuxCompletion({ systemPrompt, userPrompt, useActivePreset = false, ctx = null, signal, stream = true, onStream, root = globalThis }) {
   const handle = getStMateAuxHandle(root);
   if (!handle) return null;
   const info = inspectStMateAuxChannel(root);
   if (!info || !info.isDedicatedAux) return null;
 
+  const messages = buildAssistantMessages({
+    systemPrompt,
+    userPrompt,
+    useActivePreset,
+    oaiSettings: ctx?.chatCompletionSettings || null,
+    ctx,
+  });
+
   const res = await handle.requestAuxCompletion({
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
+    messages,
     temperature: 0.7,
-    maxTokens: 8192,
+    maxTokens: 16384,
     signal: signal || null,
     timeoutMs: 180000,
     stream: Boolean(stream),
@@ -767,11 +1034,12 @@ async function tryStMateAuxCompletion({ systemPrompt, userPrompt, signal, stream
 
   if (!res?.ok) {
     const fallbackRaw = String(res?.cleanText || res?.rawText || '').trim();
-    if (fallbackRaw.length > 24 && /"(?:mode|reply|candidates)"\s*:/.test(fallbackRaw)) {
+    if (fallbackRaw.length > 24 && (/"(?:mode|reply|candidates)"\s*:/.test(fallbackRaw) || /<milo_(?:reply|persona)\b/i.test(fallbackRaw))) {
       return {
         text: fallbackRaw,
         kind: 'st-mate-aux',
         streamInterrupted: true,
+        interruptReason: 'network',
       };
     }
     throw new Error(res?.message || 'SillyTavern 伴侣副 API 通道请求失败，请检查副通道站子与模型配置');
@@ -781,6 +1049,7 @@ async function tryStMateAuxCompletion({ systemPrompt, userPrompt, signal, stream
     text: String(res.cleanText || res.rawText || ''),
     kind: 'st-mate-aux',
     streamInterrupted: Boolean(res.streamInterrupted),
+    interruptReason: res.streamInterrupted ? 'network' : '',
   };
 }
 
@@ -789,7 +1058,7 @@ async function tryStMateAuxCompletion({ systemPrompt, userPrompt, signal, stream
  * Completely bypasses the active main preset, duplicate character cards, and
  * main chat history, while supporting real SSE streaming (`stream: true`).
  */
-async function tryDirectChatCompletion({ systemPrompt, userPrompt, ctx, signal, stream = true, onStream }) {
+async function tryDirectChatCompletion({ systemPrompt, userPrompt, useActivePreset = false, ctx, signal, stream = true, onStream }) {
   if (typeof globalThis.fetch !== 'function') return null;
   let oaiMod = null;
   let sseMod = null;
@@ -812,16 +1081,23 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, ctx, signal, 
   if (!oaiSettings || typeof createParams !== 'function' || typeof getModel !== 'function') return null;
 
   const model = getModel(oaiSettings);
-  const messages = [
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: userPrompt },
-  ];
+  const messages = buildAssistantMessages({
+    systemPrompt,
+    userPrompt,
+    useActivePreset,
+    oaiSettings,
+    ctx,
+  });
   // Pass 'quiet' to createGenerationParameters so multi-swipe and chat tool
   // definitions are omitted, then explicitly opt into SSE streaming below.
   const { generate_data } = await createParams(oaiSettings, model, 'quiet', messages, {});
   const isO1 = ['o1-2024-12-17', 'o1'].includes(String(model || ''));
   const useStream = Boolean(stream && oaiSettings.stream_openai !== false && sseMod?.getEventSourceStream && typeof getStreamingReply === 'function' && !isO1);
   generate_data.stream = useStream;
+  // Never let RP custom stopping strings or web-search / image flags interrupt Milo
+  delete generate_data.stop;
+  generate_data.enable_web_search = false;
+  generate_data.request_images = false;
 
   const getHeaders = ctx?.getRequestHeaders || scriptMod?.getRequestHeaders || globalThis.getRequestHeaders;
   const headers = typeof getHeaders === 'function' ? getHeaders() : { 'Content-Type': 'application/json' };
@@ -852,7 +1128,9 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, ctx, signal, 
   if (!useStream) {
     const data = await response.json();
     if (data?.error) throw new Error(data.error?.message || String(data.error));
-    return { text: textOf(data), kind: 'direct', streamInterrupted: false };
+    const rawFinish = data?.choices?.[0]?.finish_reason || data?.candidates?.[0]?.finishReason || data?.stop_reason || '';
+    const interruptReason = classifyFinishReason(rawFinish);
+    return { text: textOf(data), kind: 'direct', streamInterrupted: Boolean(interruptReason), interruptReason };
   }
 
   const eventStream = sseMod.getEventSourceStream();
@@ -860,6 +1138,7 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, ctx, signal, 
   const reader = eventStream.readable.getReader();
   let text = '';
   let streamInterrupted = false;
+  let interruptReason = '';
   const streamState = { reasoning: '', images: [], signature: '', toolSignatures: {} };
   try {
     while (true) {
@@ -875,8 +1154,18 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, ctx, signal, 
       }
       if (parsedChunk?.error) {
         const msg = parsedChunk.error?.message || String(parsedChunk.error);
-        if (text.trim().length > 24) { streamInterrupted = true; break; }
+        if (text.trim().length > 24) {
+          streamInterrupted = true;
+          interruptReason = /safety|prohibited|content_filter/i.test(msg) ? 'safety' : 'network';
+          break;
+        }
         throw new Error(msg);
+      }
+      const chunkFinish = parsedChunk?.choices?.[0]?.finish_reason || parsedChunk?.candidates?.[0]?.finishReason || parsedChunk?.delta?.stop_reason || '';
+      const mappedReason = classifyFinishReason(chunkFinish);
+      if (mappedReason) {
+        interruptReason = mappedReason;
+        streamInterrupted = true;
       }
       const chunkText = getStreamingReply(parsedChunk, streamState, {
         chatCompletionSource: oaiSettings.chat_completion_source,
@@ -895,13 +1184,14 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, ctx, signal, 
     // keep the partial text so salvageTruncatedJson can present it cleanly.
     if (text.trim().length > 24) {
       streamInterrupted = true;
+      if (!interruptReason) interruptReason = 'network';
     } else {
       throw streamErr;
     }
   } finally {
     try { reader.releaseLock?.(); } catch (_) { /* ignore */ }
   }
-  return { text, kind: 'direct-stream', streamInterrupted };
+  return { text, kind: 'direct-stream', streamInterrupted, interruptReason };
 }
 
 function fallbackGeneratorFrom(options = {}) {
@@ -930,30 +1220,45 @@ async function generate(mode, input = {}, options = {}) {
     options.onStream(preview);
   };
 
+  const useActivePreset = Boolean(input?.useActivePreset ?? options?.useActivePreset);
+
   const runOnce = async currentInput => {
     const userPrompt = dataPrompt(mode, currentInput, options.history || []);
     if (!hasExplicitMock) {
       const auxResult = await tryStMateAuxCompletion({
         systemPrompt: systemBlock,
         userPrompt,
+        useActivePreset,
+        ctx,
         signal: options.signal,
         stream: options.stream !== false,
         onStream: emitProgress,
         root: options.root || globalThis,
       });
       if (auxResult !== null) {
-        return { raw: auxResult.text, kind: auxResult.kind, streamInterrupted: auxResult.streamInterrupted };
+        return {
+          raw: auxResult.text,
+          kind: auxResult.kind,
+          streamInterrupted: auxResult.streamInterrupted,
+          interruptReason: auxResult.interruptReason || '',
+        };
       }
       const directResult = await tryDirectChatCompletion({
         systemPrompt: systemBlock,
         userPrompt,
+        useActivePreset,
         ctx,
         signal: options.signal,
         stream: options.stream !== false,
         onStream: emitProgress,
       });
       if (directResult !== null) {
-        return { raw: directResult.text, kind: directResult.kind, streamInterrupted: directResult.streamInterrupted };
+        return {
+          raw: directResult.text,
+          kind: directResult.kind,
+          streamInterrupted: directResult.streamInterrupted,
+          interruptReason: directResult.interruptReason || '',
+        };
       }
     }
     const fallback = fallbackGeneratorFrom(options);
@@ -1029,28 +1334,39 @@ async function generate(mode, input = {}, options = {}) {
     if (!textOf(outcome.raw).trim()) throw new Error('酒馆生成接口返回为空，请检查当前 API 连接或模型设置后重试。');
   }
 
-  const parseOrSalvage = (rawValue, interrupted = false) => {
+  const parseOrSalvage = (rawValue, interrupted = false, reason = '') => {
+    const tagPreview = extractTagPreview(rawValue, mode);
+    if (tagPreview) {
+      const norm = normalize({ mode: tagPreview.mode, reply: tagPreview.reply, candidates: tagPreview.candidates }, tagPreview.mode);
+      const trulyTruncated = Boolean(interrupted || !tagPreview.complete);
+      if (trulyTruncated) {
+        const annotated = appendInterruptionNote(norm, reason);
+        return { ...annotated, truncated: true, interruptReason: reason || '' };
+      }
+      return { ...norm, truncated: false, interruptReason: '' };
+    }
     try {
       const parsed = parseJson(rawValue);
       const norm = normalize(parsed, mode);
-      if (interrupted && norm.reply) {
-        norm.reply = `${norm.reply}\n\n（⚠️ 接口返回在此处中断，以上为已接收到的内容）`;
+      if (interrupted) {
+        const annotated = appendInterruptionNote(norm, reason);
+        return { ...annotated, truncated: true, interruptReason: reason || '' };
       }
-      return { ...norm, truncated: Boolean(interrupted) };
+      return { ...norm, truncated: false, interruptReason: '' };
     } catch (error) {
       const text = textOf(rawValue).trim();
       if (!text || (rawValue && typeof rawValue === 'object' && !rawValue.content && !rawValue.choices)) throw error;
-      return salvageTruncatedJson(rawValue, mode);
+      return salvageTruncatedJson(rawValue, mode, reason);
     }
   };
 
-  let normalized = parseOrSalvage(outcome.raw, outcome.streamInterrupted);
+  let normalized = parseOrSalvage(outcome.raw, outcome.streamInterrupted, outcome.interruptReason || '');
   if (hasRichContext && !fallbackAttempted && !normalized.reply && !normalized.candidates.length) {
     try {
       fallbackAttempted = true;
       outcome = await runOnce(minimalInput());
       if (!textOf(outcome.raw).trim()) throw new Error('empty fallback response');
-      normalized = parseOrSalvage(outcome.raw, outcome.streamInterrupted);
+      normalized = parseOrSalvage(outcome.raw, outcome.streamInterrupted, outcome.interruptReason || '');
     } catch (error) {
       throw generationError(error);
     }

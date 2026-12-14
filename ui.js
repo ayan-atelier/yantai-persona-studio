@@ -1,5 +1,5 @@
-import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.8';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.8';
+import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.16';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.16';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },
@@ -69,7 +69,7 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -168,6 +168,9 @@ class App {
       assistantThreads: s.assistantThreads || data.assistantThreads || this.state.assistantThreads || {},
       assistantActiveThreadKey: s.assistantActiveThreadKey || data.assistantActiveThreadKey || this.state.assistantActiveThreadKey || '',
       assistantTemplateId: String(s.assistantTemplateId || data.assistantTemplateId || this.state.assistantTemplateId || 'auto').trim() || 'auto',
+      assistantUseActivePreset: s.assistantUseActivePreset !== undefined
+        ? Boolean(s.assistantUseActivePreset)
+        : (data.assistantUseActivePreset !== undefined ? Boolean(data.assistantUseActivePreset) : Boolean(this.state.assistantUseActivePreset)),
       assistantTemplates: normalizeCustomTemplates(s.assistantTemplates || data.assistantTemplates || this.state.assistantTemplates || []),
       assistantVibeChips: Array.isArray(s.assistantVibeChips)
         ? normalizeVibeChips(s.assistantVibeChips)
@@ -770,11 +773,11 @@ class App {
   cleanHistoricalTurn(turn) {
     const rawAnswer = String(turn?.assistant || turn?.reply || turn?.summary || '').trim();
     const storedProposals = Array.isArray(turn?.proposals) ? turn.proposals : [];
-    if (rawAnswer && (/^\s*[\[{]/.test(rawAnswer) || /"(?:mode|reply|candidates)"\s*:/.test(rawAnswer))) {
+    if (rawAnswer && (/^\s*[\[{]/.test(rawAnswer) || /"(?:mode|reply|candidates)"\s*:/.test(rawAnswer) || /<milo_(?:reply|persona)\b/i.test(rawAnswer))) {
       const preview = extractJsonPreview(rawAnswer, turn?.mode || 'chat');
-      if (preview.isJson && (preview.reply || preview.candidates.length)) {
+      if ((preview.isJson || preview.isTag) && (preview.reply || preview.candidates.length)) {
         let reply = preview.reply;
-        if (!preview.complete && reply && !preview.candidates.length && !reply.includes('接口返回在此处中断')) {
+        if (!preview.complete && reply && !preview.candidates.length && !reply.includes('⚠️')) {
           reply += '\n\n（⚠️ 上次接口返回在此处中断，以上为已接收到的内容）';
         }
         return { reply, proposals: storedProposals.length ? storedProposals : preview.candidates };
@@ -857,7 +860,7 @@ class App {
     }).filter(Boolean).join('');
     return cards ? '<div class="ytps-ai-proposals">' + cards + '</div>' : '';
   }
-  assistantRound(turn, turnIndex, fallbackCandidates = []) {
+  assistantRound(turn, turnIndex, fallbackCandidates = [], totalTurns = 0) {
     const user = String(turn?.user || '').trim();
     const cleaned = this.cleanHistoricalTurn(turn);
     const answer = cleaned.reply;
@@ -865,9 +868,16 @@ class App {
     const turnKey = String(turn?.turnId || turn?.at || ('turn_' + turnIndex));
     const cardsHtml = this.renderProposalCards(proposals, { turnKey, turnIndex, streaming: false, refineSourceId: String(turn?.refineSourceId || '') });
     if (!user && !answer && !cardsHtml) return '';
+    const isLatest = totalTurns > 0 && turnIndex === totalTurns - 1;
+    const regenBtnHtml = user
+      ? '<button type="button" class="ytps-ai-turn-regen" data-action="regenerate-assistant-turn" data-turn="' + turnIndex + '" data-turn-key="' + esc(turnKey) + '" title="' + (isLatest ? '按本轮提问原地重新生成' : '沿用本轮提问重新生成一版') + '"' + (this.state.aiBusy ? ' disabled' : '') + '><i class="fa-solid fa-rotate-right"></i> 重新生成</button>'
+      : '';
     const turnBarHtml = '<div class="ytps-ai-turn-bar">'
       + '<span class="ytps-ai-turn-index">第 ' + (turnIndex + 1) + ' 轮</span>'
+      + '<span class="ytps-ai-turn-actions">'
+      + regenBtnHtml
       + '<button type="button" class="ytps-ai-turn-del" data-action="delete-assistant-turn" data-turn="' + turnIndex + '" data-turn-key="' + esc(turnKey) + '" title="删除这一轮对话与候选（不影响已导入的人设）"' + (this.state.aiBusy ? ' disabled' : '') + '><i class="fa-regular fa-trash-can"></i> 删除本轮</button>'
+      + '</span>'
       + '</div>';
     return '<article class="ytps-ai-turn">'
       + turnBarHtml
@@ -928,7 +938,7 @@ class App {
     const streamingHtml = this.state.aiStreaming ? '<article class="ytps-ai-turn ytps-ai-streaming-turn">' + this.streamingTurnInnerHtml(this.state.aiStreaming) + '</article>' : '';
     const hasContent = turns.length > 0 || Boolean(streamingHtml);
     const history = hasContent
-      ? '<div class="ytps-ai-history">' + turns.map((turn, idx) => this.assistantRound(turn, idx, this.turnFallbackProposals(turns, idx))).join('') + streamingHtml + '</div>'
+      ? '<div class="ytps-ai-history">' + turns.map((turn, idx) => this.assistantRound(turn, idx, this.turnFallbackProposals(turns, idx), turns.length)).join('') + streamingHtml + '</div>'
       : '<div class="ytps-empty ytps-ai-empty">还没有片场对话。写下你想让 User 进入故事的感觉，Milo 会给你两条可以直接导入酒馆开拍的路。</div>';
     const busyNotice = (this.state.aiBusy && !this.state.aiStreaming)
       ? '<div class="ytps-ai-thinking"><span></span><span></span><span></span><em>Milo 正在看剧本…</em></div>'
@@ -1067,7 +1077,7 @@ class App {
         auxBadgeHtml = '<span class="ytps-ai-aux-pill" title="' + esc(auxInfo.detailLabel || '已接入 SillyTavern 伴侣副 API 通道') + '">' + esc(short(auxLabel, 26)) + '</span>';
       }
     } catch (_) { /* ignore */ }
-    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span>' + auxBadgeHtml + '<button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">和 Milo 聊聊你想带进故事的人设感觉，支持自由切换输出模板或保存你的专属骨架，定稿后一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label></div>' + tplBarHtml + refineBarHtml + history + busyNotice + errorNotice + '<div class="ytps-ai-composer">' + vibeBarHtml + '<textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button>' + primaryActionBtn + '</div></div></section></div>';
+    return '<div class="ytps-ai-shell ytps-ai-modern"><section class="ytps-panel ytps-ai-chat-panel"><div class="ytps-panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i><b>Milo</b><span>砚台片场搭档</span>' + auxBadgeHtml + '<button class="ytps-icon-btn" data-action="assistant-info" title="使用说明"><i class="fa-solid fa-circle-info"></i></button></div><p class="ytps-muted">和 Milo 聊聊你想带进故事的人设感觉，支持自由切换输出模板或保存你的专属骨架，定稿后一键导入酒馆人设。</p><div class="ytps-checks ytps-ai-sources"><span class="ytps-ai-sources-label">本轮资料</span><label title="发送当前角色卡摘要，以及当前生效人设的姓名、备注和描述"><input type="checkbox" data-field="includeCard" ' + (this.state.includeCard !== false ? 'checked' : '') + '> 角色卡摘要</label><label title="如果当前酒馆版本提供了活动世界书，就发送截取后的资料"><input type="checkbox" data-field="includeWorld" ' + (this.state.includeWorld === true ? 'checked' : '') + '> 相关世界书</label><label title="发送当前存档最近几条消息的短摘录"><input type="checkbox" data-field="includeChat" ' + (this.state.includeChat === true ? 'checked' : '') + '> 当前存档片段</label><label title="默认关闭（纯净独立生成）。开启后会借用酒馆当前激活预设的语境与破限条目，并在末尾切入人设馆任务（适合想走自家预设文风或缓解严审拦截时开启）"><input type="checkbox" data-field="assistantUseActivePreset" ' + (this.state.assistantUseActivePreset === true ? 'checked' : '') + '> 沿用当前预设</label></div>' + tplBarHtml + refineBarHtml + history + busyNotice + errorNotice + '<div class="ytps-ai-composer">' + vibeBarHtml + '<textarea class="ytps-textarea ytps-ai-input" data-field="aiPrompt" placeholder="' + esc(promptPlaceholder) + '">' + esc(this.state.aiPrompt || '') + '</textarea><div class="ytps-ai-compose-row"><button class="ytps-btn ytps-quiet" data-action="clear-assistant" ' + (this.state.aiBusy ? 'disabled' : '') + '>清空记录</button>' + primaryActionBtn + '</div></div></section></div>';
   }
   async onClick(event) {
     const el = event.target.closest('[data-action]');
@@ -1649,6 +1659,109 @@ class App {
       }
       return;
     }
+    if (action === 'regenerate-assistant-turn') {
+      if (this.state.aiBusy) return;
+      const turnIndex = Number(el.dataset.turn);
+      const turnKey = String(el.dataset.turnKey || '');
+      const turns = this.assistantTurns();
+      let targetTurn = null;
+      if (turnKey) {
+        targetTurn = turns.find(t => String(t?.turnId || t?.at || '') === turnKey) || null;
+      }
+      if (!targetTurn && Number.isInteger(turnIndex) && turnIndex >= 0 && turnIndex < turns.length) {
+        targetTurn = turns[turnIndex];
+      }
+      const request = String(targetTurn?.user || '').trim();
+      if (!request) { this.options.report?.('找不到可重新生成的提问内容。', 'info'); return; }
+      const refineCurrentPersona = Boolean(this.state.refineCurrentPersona === true && (this.state.current?.persona?.id || this.state.current?.persona?.name));
+      const vibeCatalog = normalizeVibeChips(this.state.assistantVibeChips);
+      const vibeTags = (Array.isArray(this.state.assistantVibes) ? this.state.assistantVibes : []).filter(id => vibeCatalog.some(v => v.id === id));
+      const templateId = String(this.state.assistantTemplateId || 'auto').trim() || 'auto';
+      const useActivePreset = this.state.assistantUseActivePreset === true;
+      const mode = turnIndex === 0 ? 'propose' : 'auto';
+      this.state.aiBusy = true;
+      this.state.aiError = '';
+      this.state.aiStreaming = { user: request, reply: '', candidates: [], mode };
+      this.render();
+      const onStream = preview => {
+        if (!this.state.aiBusy) return;
+        this.state.aiStreaming = {
+          user: request,
+          reply: preview?.reply || '',
+          candidates: Array.isArray(preview?.candidates) ? preview.candidates : [],
+          mode: preview?.mode || mode,
+        };
+        this.updateStreamingDom();
+      };
+      try {
+        const result = await this.call('regenerateAssistantTurn', {
+          turnIndex,
+          turnKey,
+          templateId,
+          vibeTags,
+          includeCard: this.state.includeCard !== false,
+          includeWorld: this.state.includeWorld === true,
+          includeChat: this.state.includeChat === true,
+          refineCurrentPersona,
+          useActivePreset,
+          onStream,
+        });
+        if (!result?.__yantaiStale) {
+          if (result?.thread?.id) {
+            this.state.assistantActiveThreadKey = result.thread.id;
+            this.state.assistantThreads = { ...(this.state.assistantThreads || {}), [result.thread.id]: result.thread };
+          }
+          if (result?.candidates?.length) this.state.suggestions = result.candidates.slice(0, 2);
+          if (result?.draft?.candidates?.length) this.state.suggestions = result.draft.candidates.slice(0, 2);
+          if (result?.truncated) {
+            this.options.report?.('本次重新生成中途断开，已为你保留并整理已接收到的内容。', 'warning');
+          } else {
+            this.options.report?.('已重新生成本轮回复。', 'success');
+          }
+        }
+      } catch (error) {
+        const streamed = this.state.aiStreaming;
+        const hasStreamedContent = Boolean(
+          error?.name !== 'AbortError'
+          && streamed
+          && (String(streamed.reply || '').trim().length > 16 || (Array.isArray(streamed.candidates) && streamed.candidates.length > 0)),
+        );
+        let rescued = false;
+        if (hasStreamedContent && typeof this.options.actions?.rescueStreamedTurn === 'function') {
+          try {
+            const saved = await this.call('rescueStreamedTurn', {
+              request,
+              reply: streamed.reply || '',
+              candidates: streamed.candidates || [],
+              mode: streamed.mode || mode,
+              refineCurrentPersona,
+              replaceTurnIndex: turnIndex,
+              replaceTurnKey: turnKey,
+            });
+            if (saved?.ok) {
+              rescued = true;
+              if (saved?.thread?.id) {
+                this.state.assistantActiveThreadKey = saved.thread.id;
+                this.state.assistantThreads = { ...(this.state.assistantThreads || {}), [saved.thread.id]: saved.thread };
+              }
+              if (Array.isArray(saved.candidates) && saved.candidates.length) {
+                this.state.suggestions = saved.candidates.slice(0, 2);
+              }
+              this.options.report?.('接口在收尾阶段意外中断，已为你自动抢救并保留已生成的全部内容。', 'warning');
+            }
+          } catch (_) { /* fall through */ }
+        }
+        if (!rescued && error?.name !== 'AbortError') {
+          const errMsg = error?.message || String(error);
+          this.state.aiError = errMsg;
+          this.options.report?.(errMsg, 'error');
+        }
+      }
+      this.state.aiStreaming = null;
+      this.state.aiBusy = false;
+      this.render();
+      return;
+    }
     if (action === 'assistant-send') {
       const refineCurrentPersona = Boolean(this.state.refineCurrentPersona === true && (this.state.current?.persona?.id || this.state.current?.persona?.name));
       const vibeCatalog = normalizeVibeChips(this.state.assistantVibeChips);
@@ -1682,7 +1795,7 @@ class App {
       };
       try {
         const actionName = hasHistory ? 'assistantChat' : 'createDraft';
-        const result = await this.call(actionName, { request, mode, templateId, vibeTags, includeCard: this.state.includeCard !== false, includeWorld: this.state.includeWorld === true, includeChat: this.state.includeChat === true, refineCurrentPersona, onStream });
+        const result = await this.call(actionName, { request, mode, templateId, vibeTags, includeCard: this.state.includeCard !== false, includeWorld: this.state.includeWorld === true, includeChat: this.state.includeChat === true, refineCurrentPersona, useActivePreset: this.state.assistantUseActivePreset === true, onStream });
         if (!result?.__yantaiStale && result?.candidates?.length) this.state.suggestions = result.candidates.slice(0, 2);
         if (!result?.__yantaiStale && result?.draft?.candidates?.length) this.state.suggestions = result.draft.candidates.slice(0, 2);
         if (result?.truncated) {
@@ -1820,6 +1933,11 @@ class App {
     }
     if (field === 'refineCurrentPersona') {
       this.render();
+      return;
+    }
+    if (field === 'assistantUseActivePreset') {
+      this.state.assistantUseActivePreset = Boolean(value);
+      this.call('setAssistantUseActivePreset', this.state.assistantUseActivePreset).catch(() => {});
       return;
     }
     if (field === 'tplDraftName' || field === 'tplDraftGuide' || field === 'tplDraftSkeleton') {

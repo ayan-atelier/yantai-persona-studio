@@ -4,10 +4,14 @@ import {
   ASSISTANT_VIBE_CHIPS,
   BUILTIN_PERSONA_TEMPLATES,
   SYSTEM_PROMPT,
+  buildAssistantMessages,
+  collectActivePresetMessages,
   dataPrompt,
   extractJsonPreview,
+  extractTagPreview,
   generate,
   inferCandidateName,
+  interruptionSuffix,
   normalize,
   normalizeCustomTemplates,
   normalizeVibeChips,
@@ -418,6 +422,158 @@ test('v1.2.10 Milo salvages aux rawText/streamed turns on tail failure and surfa
   assert.equal(failApp.state.aiPrompt, '测试失败提示');
   assert.ok(failApp.state.aiError.includes('401'));
   assert.ok(failApp.assistant().includes('ytps-ai-error-banner'), '失败时必须在 Milo 面板内直接渲染可见错误提示条');
+});
+
+test('v1.2.16 resilient tag protocol handles unescaped quotes, live streaming, and exact interruption reasons without false truncation', async () => {
+  const fullTagged = `<think>先想两版差异</think>
+<milo_reply mode="propose">
+给你拉开反差：第一版示弱操盘手，第二版松弛直球派。
+</milo_reply>
+<milo_persona name="林知微" title="示弱型操盘手">
+【姓名】林知微
+她总喜欢在他皱眉说 "别多管闲事" 的时候，笑着把热茶推过去。
+第二段自然换行也完全不炸。
+</milo_persona>
+<milo_persona title="松弛直球派" name="沈清宴">
+【姓名】沈清宴
+直白、懒散，带着一点"随便你怎么看"的松弛底气。
+</milo_persona>`;
+
+  const preview = extractTagPreview(fullTagged, 'propose');
+  assert.ok(preview && preview.isTag === true);
+  assert.equal(preview.complete, true);
+  assert.equal(preview.candidates.length, 2);
+  assert.equal(preview.candidates[0].name, '林知微');
+  assert.equal(preview.candidates[0].title, '示弱型操盘手');
+  assert.ok(preview.candidates[0].persona.includes('"别多管闲事"'), '英文双引号绝不再引发 JSON 截断假报错');
+  assert.equal(preview.candidates[1].name, '沈清宴');
+
+  // Mid-stream partial tag never leaks half closing tag `</milo_`
+  const streaming = `<milo_reply mode="propose">这两版各有看点</milo_reply>\n<milo_persona name="林知微" title="操盘手">她笑着递茶</milo_per`;
+  const mid = extractJsonPreview(streaming, 'propose');
+  assert.equal(mid.complete, false);
+  assert.equal(mid.candidates.length, 1);
+  assert.equal(mid.candidates[0].persona, '她笑着递茶');
+
+  // Unclosed tag salvaged with exact safety vs network reason
+  const safetyRes = await generate('propose', { request: '生成两版' }, {
+    generateRaw: async () => `<milo_reply mode="propose">先给一版</milo_reply>\n<milo_persona name="林知微" title="操盘手">写到一半停了`,
+  });
+  assert.equal(safetyRes.truncated, true);
+  assert.ok(safetyRes.candidates[0].persona.includes('⚠️'));
+  assert.ok(interruptionSuffix('safety').includes('上游安全策略拦截'));
+  assert.ok(interruptionSuffix('network').includes('网络或中转节点中途断流'));
+  assert.ok(interruptionSuffix('length').includes('输出长度上限'));
+});
+
+test('v1.2.16 collectActivePresetMessages & buildAssistantMessages honor default-OFF and cleanly wrap active preset when enabled', () => {
+  const fakeOai = {
+    prompts: [
+      { identifier: 'main', role: 'system', content: '【砚台预设主提示】保持文学质感与创作语境。', enabled: true },
+      { identifier: 'charDescription', marker: true, role: 'system', content: '不应被重复拼入', enabled: true },
+      { identifier: 'chatHistory', marker: true, role: 'system', content: '', enabled: true },
+      { identifier: 'disabled_item', role: 'system', content: '已关闭条目', enabled: false },
+      { identifier: 'prefill_ack', role: 'assistant', content: '好的，我已理解本次虚构创作语境。', enabled: true },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'charDescription', enabled: true },
+          { identifier: 'disabled_item', enabled: false },
+          { identifier: 'prefill_ack', enabled: true },
+        ],
+      },
+    ],
+  };
+
+  // Default OFF -> clean 2-message [system, user]
+  const cleanMsgs = buildAssistantMessages({
+    systemPrompt: 'MILO_SYS',
+    userPrompt: 'MILO_USER',
+    useActivePreset: false,
+    oaiSettings: fakeOai,
+  });
+  assert.equal(cleanMsgs.length, 2);
+  assert.equal(cleanMsgs[0].content, 'MILO_SYS');
+
+  // Opt-in ON -> skips markers & disabled items, preserves preset system & ack, ends cleanly on user with OOC switch
+  const collected = collectActivePresetMessages(fakeOai);
+  assert.equal(collected.length, 2);
+  assert.ok(collected[0].content.includes('砚台预设主提示'));
+  assert.equal(collected[1].role, 'assistant');
+
+  const presetMsgs = buildAssistantMessages({
+    systemPrompt: 'MILO_SYS',
+    userPrompt: 'MILO_USER',
+    useActivePreset: true,
+    oaiSettings: fakeOai,
+  });
+  assert.equal(presetMsgs[0].role, 'system');
+  assert.ok(presetMsgs[0].content.includes('砚台预设主提示'));
+  assert.equal(presetMsgs.at(-1).role, 'user', '末条必须为 user 以兼容 Claude/Gemini 思考模型');
+  assert.ok(presetMsgs.at(-1).content.includes('场外切换'));
+  assert.ok(presetMsgs.at(-1).content.includes('MILO_USER'));
+});
+
+test('v1.2.16 UI renders default-OFF 沿用当前预设 toggle and per-turn 重新生成 button wiring', async () => {
+  const { createApp } = await import('../ui.js');
+  const regenCalls = [];
+  const presetToggles = [];
+  const turn1 = { turnId: 't_1', at: 1000, user: '想要病弱示弱型操盘手', assistant: '给你一版', proposals: [{ id: 'a1', name: '林知微', title: '示弱操盘手', persona: '正文' }] };
+
+  const app = createApp({
+    actions: {
+      setAssistantUseActivePreset: async val => { presetToggles.push(val); return val; },
+      regenerateAssistantTurn: async payload => {
+        regenCalls.push(payload);
+        return {
+          mode: 'propose',
+          reply: '重新生成完成',
+          candidates: [{ id: 'a1', name: '林知微', title: '新版操盘手', persona: '完整新版正文' }],
+          replacedInPlace: true,
+          thread: {
+            id: 'global',
+            target: { scope: 'global', cardKey: '*', chatId: '*' },
+            turns: [{ turnId: 't_2', at: 2000, user: turn1.user, assistant: '重新生成完成', proposals: [{ id: 'a1', name: '林知微', title: '新版操盘手', persona: '完整新版正文' }] }],
+          },
+        };
+      },
+    },
+    report: () => {},
+  });
+
+  app.state = {
+    ...app.state,
+    activeTab: 'assistant',
+    target: { cardKey: 'char:demo.png', chatId: 'c1' },
+    current: {},
+    assistantActiveThreadKey: 'global',
+    assistantThreads: { global: { id: 'global', target: { scope: 'global', cardKey: '*', chatId: '*' }, turns: [turn1] } },
+  };
+  app.render = () => {};
+  app.updateStreamingDom = () => {};
+
+  const html = app.assistant();
+  assert.ok(html.includes('data-field="assistantUseActivePreset"'), '应渲染「沿用当前预设」开关');
+  assert.equal(app.state.assistantUseActivePreset, false, '「沿用当前预设」默认必须关闭');
+  assert.ok(html.includes('data-action="regenerate-assistant-turn"'), '每轮对话顶部应渲染「重新生成」按钮');
+
+  // Toggle on -> persists preference
+  app.onChange({ target: { type: 'checkbox', checked: true, dataset: { field: 'assistantUseActivePreset' } } });
+  assert.equal(app.state.assistantUseActivePreset, true);
+  assert.deepEqual(presetToggles, [true]);
+
+  // Click regenerate -> invokes regenerateAssistantTurn with useActivePreset: true and replaces latest turn
+  const regenBtn = { dataset: { action: 'regenerate-assistant-turn', turn: '0', turnKey: 't_1' }, closest: () => regenBtn };
+  app.root = { contains: n => n === regenBtn, querySelector: () => null, querySelectorAll: () => [] };
+  await app.onClick({ target: regenBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(regenCalls.length, 1);
+  assert.equal(regenCalls[0].turnKey, 't_1');
+  assert.equal(regenCalls[0].useActivePreset, true);
+  assert.equal(app.state.assistantThreads.global.turns[0].turnId, 't_2');
+  assert.equal(app.state.suggestions[0].title, '新版操盘手');
 });
 
 
