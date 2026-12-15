@@ -1,0 +1,187 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createApp } from '../ui.js';
+
+function createMiniEl(tag = 'div', doc) {
+  const attrs = new Map();
+  const classes = new Set();
+  const styleMap = new Map();
+  const listeners = new Map();
+  const el = {
+    tagName: String(tag).toUpperCase(),
+    id: '',
+    dataset: {},
+    children: [],
+    parentNode: null,
+    hidden: false,
+    _innerHTML: '',
+    get className() { return [...classes].join(' '); },
+    set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+    classList: {
+      add: (...list) => list.forEach(c => classes.add(c)),
+      remove: (...list) => list.forEach(c => classes.delete(c)),
+      toggle: (c, force) => { const on = force === undefined ? !classes.has(c) : Boolean(force); if (on) classes.add(c); else classes.delete(c); return on; },
+      contains: c => classes.has(c),
+    },
+    style: {
+      setProperty: (k, v) => styleMap.set(k, String(v)),
+      getPropertyValue: k => styleMap.get(k) || '',
+      removeProperty: k => styleMap.delete(k),
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    prepend(child) { child.parentNode = el; el.children.unshift(child); },
+    append(...list) { for (const c of list) { c.parentNode = el; el.children.push(c); } },
+    remove() { if (el.parentNode) { el.parentNode.children = el.parentNode.children.filter(c => c !== el); el.parentNode = null; } },
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+    removeEventListener(type, fn) { const arr = listeners.get(type); if (arr) listeners.set(type, arr.filter(x => x !== fn)); },
+    dispatchEvent(evt) { for (const fn of (listeners.get(evt.type) || [])) fn(evt); },
+    get isConnected() { let cur = el; while (cur) { if (cur === doc.body) return true; cur = cur.parentNode; } return false; },
+    contains(other) { let cur = other; while (cur) { if (cur === el) return true; cur = cur.parentNode; } return false; },
+    closest(sel) {
+      let cur = el;
+      while (cur) {
+        if (sel.split(',').some(part => {
+          const s = part.trim();
+          if (s.startsWith('#')) return cur.id === s.slice(1);
+          if (s.startsWith('.')) return cur.classList.contains(s.slice(1));
+          return false;
+        })) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+    getBoundingClientRect() { return { left: 480, top: 56, width: 430, height: 640, bottom: 696 }; },
+    get innerHTML() { return el._innerHTML; },
+    set innerHTML(html) { el._innerHTML = String(html || ''); },
+  };
+  return el;
+}
+
+test('v1.2.19 人设馆桌面宽屏停靠（左/中/右/浮窗）、原生 pinnedOpen 钉住联动、自由拖动吸附与 Ctrl+S 存盘', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+
+  const storeMap = new Map();
+  const fakeStorage = {
+    getItem: k => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: k => storeMap.delete(k),
+  };
+  const docListeners = new Map();
+  const doc = {
+    documentElement: { clientWidth: 1680, clientHeight: 960 },
+    body: null,
+    createElement: tag => createMiniEl(tag, doc),
+    addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+    removeEventListener: (t, fn) => { const arr = docListeners.get(t); if (arr) docListeners.set(t, arr.filter(x => x !== fn)); },
+    dispatchEvent: evt => { for (const fn of (docListeners.get(evt.type) || [])) fn(evt); },
+    querySelector: sel => (sel === '#PersonaManagement' ? drawer : sel === '#persona-management-block' ? host : sel.includes('.drawer-icon') ? icon : null),
+    querySelectorAll: () => [],
+  };
+  doc.body = createMiniEl('body', doc);
+  const drawer = createMiniEl('div', doc);
+  drawer.id = 'PersonaManagement';
+  drawer.className = 'drawer-content openDrawer ytps-drawer-takeover';
+  const host = createMiniEl('div', doc);
+  host.id = 'persona-management-block';
+  const icon = createMiniEl('div', doc);
+  icon.className = 'drawer-icon';
+  drawer.append(host);
+  doc.body.append(drawer, icon);
+
+  const win = {
+    innerWidth: 1680,
+    innerHeight: 960,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '48px', paddingBottom: '0px' }),
+  };
+
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.localStorage = fakeStorage;
+  globalThis.sessionStorage = fakeStorage;
+
+  try {
+    const app = createApp({ adapter: { findNativePersonaPanel: () => host }, actions: {} });
+    app.open();
+
+    // 1) 默认居中，不挂侧栏属性，不破坏老用户习惯
+    assert.equal(drawer.getAttribute('data-ytps-desktop-layout'), null);
+    assert.ok(app.root.innerHTML.includes('ytps-desktop-bar'), '宽屏人设馆应渲染极简桌面工具条');
+
+    // 2) 一键点「钉住」：居中态自动停靠右侧并同步原生 pinnedOpen / drawerPinnedOpen
+    const pinBtnEl = createMiniEl('button', doc);
+    pinBtnEl.dataset.action = 'desktop-pin';
+    app.root.append(pinBtnEl);
+    await app.onClick({
+      target: { closest: sel => (sel === '[data-action]' ? pinBtnEl : null) },
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.equal(drawer.getAttribute('data-ytps-desktop-layout'), 'right');
+    assert.equal(drawer.classList.contains('pinnedOpen'), true, '钉住人设馆应联动原生 pinnedOpen 防点击聊天区误关');
+    assert.equal(icon.classList.contains('drawerPinnedOpen'), true);
+
+    // 3) 拖动近左边缘松手自动吸附 left
+    app.onPointerDown({
+      button: 0,
+      clientX: 520,
+      clientY: 70,
+      target: { closest: sel => (sel === '.ytps-desktop-drag' ? {} : null) },
+    });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 50, clientY: 80 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(drawer.getAttribute('data-ytps-desktop-layout'), 'left', '拖近屏幕左侧边缘松手应自动贴边吸附 left');
+
+    // 4) 拖动右边缘调整宽度
+    app.onPointerDown({
+      button: 0,
+      clientX: 440,
+      target: { closest: sel => (sel === '.ytps-resize-handle' ? { dataset: { edge: 'right' } } : null) },
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 520 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(drawer.style.getPropertyValue('--ytps-side-width'), '510px');
+
+    // 5) 编辑页按 Ctrl+S 拦截保存
+    app.state.activeTab = 'editor';
+    let saveClicks = 0;
+    app.root.querySelector = sel => (sel === '[data-action="save-editor"]' ? { click: () => { saveClicks += 1; } } : null);
+    let prevented = false;
+    app.onKeyDown({
+      ctrlKey: true,
+      key: 's',
+      preventDefault() { prevented = true; },
+      stopPropagation() {},
+    });
+    assert.equal(prevented, true);
+    assert.equal(saveClicks, 1, '编辑人设时按 Ctrl+S 应触发保存修改');
+
+    // 6) 窄屏 (< 1200px) 自动撤回桌面停靠与原生钉住，零影响移动端
+    win.innerWidth = 900;
+    app.applyDesktopLayout();
+    assert.equal(drawer.getAttribute('data-ytps-desktop-layout'), null);
+    assert.equal(drawer.classList.contains('pinnedOpen'), false);
+
+    // 7) CSS 守卫确认仅在 >= 1200px 启用
+    const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(css.includes('@media (min-width:1200px)') && css.includes('[data-ytps-desktop-layout="right"]'));
+
+    app.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevLS;
+    globalThis.sessionStorage = prevSS;
+  }
+});

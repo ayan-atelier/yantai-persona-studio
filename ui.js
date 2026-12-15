@@ -12,6 +12,12 @@ const TABS = {
 };
 const UNCATEGORIZED_GROUP = '__uncategorized__';
 const LOCAL_UI_STORAGE_KEY = 'yantai-persona-studio.ui.v1';
+const DESKTOP_LAYOUT_STORAGE_KEY = 'yantai-persona-studio.desktop-layout.v1';
+const DESKTOP_LAYOUT_MIN_VW = 1200;
+const DESKTOP_DEFAULT_WIDTH = 430;
+const DESKTOP_MIN_WIDTH = 340;
+const DESKTOP_MAX_WIDTH = 680;
+const DESKTOP_EDGE_SNAP_PX = 28;
 const NATIVE_PERSONA_CONTROL_IDS = new Set([
   'persona_rename_button',
   'sync_name_button',
@@ -33,6 +39,34 @@ function readLocalUi() {
 }
 function writeLocalUi(value) {
   try { uiStorage()?.setItem(LOCAL_UI_STORAGE_KEY, JSON.stringify(value)); } catch (_) { /* private mode or quota */ }
+}
+function desktopStorage() { try { return globalThis.localStorage || globalThis.sessionStorage; } catch (_) { return null; } }
+function clampDesktopNum(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+function normalizeDesktopLayout(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const mode = ['center', 'left', 'right', 'float'].includes(src.mode) ? src.mode : 'center';
+  const pinned = mode !== 'center' && Boolean(src.pinned);
+  const width = clampDesktopNum(src.width, DESKTOP_MIN_WIDTH, DESKTOP_MAX_WIDTH, DESKTOP_DEFAULT_WIDTH);
+  const left = src.left !== null && src.left !== undefined && Number.isFinite(Number(src.left))
+    ? clampDesktopNum(src.left, 0, 10000, 16)
+    : null;
+  const top = src.top !== null && src.top !== undefined && Number.isFinite(Number(src.top))
+    ? clampDesktopNum(src.top, 0, 10000, 56)
+    : null;
+  return { mode, pinned, width, left, top };
+}
+function readDesktopLayout() {
+  try {
+    const raw = desktopStorage()?.getItem(DESKTOP_LAYOUT_STORAGE_KEY);
+    return normalizeDesktopLayout(raw ? JSON.parse(raw) : null);
+  } catch (_) { return normalizeDesktopLayout(null); }
+}
+function writeDesktopLayout(value) {
+  try { desktopStorage()?.setItem(DESKTOP_LAYOUT_STORAGE_KEY, JSON.stringify(normalizeDesktopLayout(value))); } catch (_) { /* ignore */ }
 }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (value, n = 180) => { const s = String(value ?? '').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -69,7 +103,253 @@ class App {
     this.fileInput = null;
     this.visible = false;
     this.localUi = readLocalUi();
+    this.desktopLayout = readDesktopLayout();
+    this._desktopDrag = null;
+    this._desktopResize = null;
+    this._desktopCleanups = [];
     this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+  }
+  getDesktopViewport() {
+    const win = globalThis.window || globalThis;
+    const vw = Number(win?.innerWidth || globalThis.document?.documentElement?.clientWidth || 0);
+    const vh = Number(win?.innerHeight || globalThis.document?.documentElement?.clientHeight || 0);
+    return { vw, vh, isDesktop: vw >= DESKTOP_LAYOUT_MIN_VW };
+  }
+  findPersonaDrawer() {
+    return this.root?.closest?.('#PersonaManagement, .drawer-content') || globalThis.document?.querySelector?.('#PersonaManagement') || null;
+  }
+  readMinDrawerTopPx() {
+    const win = globalThis.window || globalThis;
+    const body = globalThis.document?.body;
+    if (body && typeof win?.getComputedStyle === 'function') {
+      try {
+        const cs = win.getComputedStyle(body);
+        const raw = String(cs.getPropertyValue('--stm-drawer-top') || cs.getPropertyValue('--topBarBlockSize') || '').trim();
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 240) return Math.max(8, Math.round(parsed) + 6);
+      } catch (_) { /* ignore */ }
+    }
+    return 52;
+  }
+  updateDesktopLayout(patch = {}) {
+    const merged = normalizeDesktopLayout({ ...this.desktopLayout, ...patch });
+    this.desktopLayout = merged;
+    writeDesktopLayout(merged);
+    this.applyDesktopLayout();
+    this.syncDesktopBarState();
+    this.syncDrawerListHeight(this.state.activeTab || 'current');
+  }
+  syncDesktopBarState() {
+    if (!this.root) return;
+    const { isDesktop } = this.getDesktopViewport();
+    const layout = isDesktop ? this.desktopLayout : { mode: 'center', pinned: false };
+    this.root.querySelectorAll?.('.ytps-desktop-mode-btn')?.forEach(btn => {
+      const active = btn.dataset.mode === layout.mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    const pinBtn = this.root.querySelector?.('.ytps-desktop-pin-btn');
+    if (pinBtn) {
+      const pinned = Boolean(layout.pinned && layout.mode !== 'center');
+      pinBtn.classList.toggle('is-active', pinned);
+      pinBtn.setAttribute('aria-pressed', String(pinned));
+      const tip = pinned
+        ? '取消钉住（点击聊天区将自动收起）'
+        : layout.mode === 'center'
+          ? '停靠右侧并钉住常驻（点击聊天区打字不收起）'
+          : '钉住常驻（点击聊天区打字时不自动收起）';
+      pinBtn.title = tip;
+      pinBtn.setAttribute('aria-label', tip);
+    }
+  }
+  applyDesktopLayout() {
+    const drawer = this.findPersonaDrawer();
+    if (!drawer) return;
+    const { vw, vh, isDesktop } = this.getDesktopViewport();
+    const layout = this.desktopLayout || normalizeDesktopLayout(null);
+    const icon = globalThis.document?.querySelector?.('#persona-management-button .drawer-icon');
+
+    if (!isDesktop || layout.mode === 'center') {
+      drawer.removeAttribute?.('data-ytps-desktop-layout');
+      drawer.removeAttribute?.('data-ytps-pinned');
+      if (drawer.dataset?.ytpsDragged === '1') {
+        drawer.removeAttribute?.('data-dragged');
+        delete drawer.dataset.ytpsDragged;
+      }
+      drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-float-left');
+      drawer.style?.removeProperty?.('--ytps-float-top');
+      if (drawer.dataset?.ytpsOwnedPin === '1') {
+        drawer.classList?.remove?.('pinnedOpen');
+        icon?.classList?.remove?.('drawerPinnedOpen');
+        delete drawer.dataset.ytpsOwnedPin;
+      }
+      return;
+    }
+
+    const maxAllowedW = Math.max(DESKTOP_MIN_WIDTH, Math.min(DESKTOP_MAX_WIDTH, Math.round(vw * 0.52)));
+    const width = clampDesktopNum(layout.width, DESKTOP_MIN_WIDTH, maxAllowedW, DESKTOP_DEFAULT_WIDTH);
+    drawer.setAttribute?.('data-ytps-desktop-layout', layout.mode);
+    drawer.setAttribute?.('data-ytps-pinned', layout.pinned ? '1' : '0');
+    drawer.style?.setProperty?.('--ytps-side-width', `${width}px`);
+
+    if (layout.mode === 'float') {
+      const minTop = this.readMinDrawerTopPx();
+      const maxLeft = Math.max(8, vw - width - 8);
+      const clampedLeft = clampDesktopNum(layout.left ?? Math.max(12, vw - width - 12), 8, maxLeft, 12);
+      const maxTop = Math.max(minTop, vh - 180);
+      const clampedTop = clampDesktopNum(layout.top ?? minTop, minTop, maxTop, minTop);
+      drawer.setAttribute?.('data-dragged', 'true');
+      if (drawer.dataset) drawer.dataset.ytpsDragged = '1';
+      drawer.style?.setProperty?.('--ytps-float-left', `${clampedLeft}px`);
+      drawer.style?.setProperty?.('--ytps-float-top', `${clampedTop}px`);
+    } else {
+      if (drawer.dataset?.ytpsDragged === '1') {
+        drawer.removeAttribute?.('data-dragged');
+        delete drawer.dataset.ytpsDragged;
+      }
+      drawer.style?.removeProperty?.('--ytps-float-left');
+      drawer.style?.removeProperty?.('--ytps-float-top');
+    }
+
+    if (layout.pinned) {
+      drawer.classList?.add?.('pinnedOpen');
+      icon?.classList?.add?.('drawerPinnedOpen');
+      if (drawer.dataset) drawer.dataset.ytpsOwnedPin = '1';
+    } else if (drawer.dataset?.ytpsOwnedPin === '1') {
+      drawer.classList?.remove?.('pinnedOpen');
+      icon?.classList?.remove?.('drawerPinnedOpen');
+      delete drawer.dataset.ytpsOwnedPin;
+    }
+  }
+  bindDesktopWindowEvents() {
+    if (this._desktopCleanups.length > 0 || typeof document === 'undefined') return;
+    const win = globalThis.window || globalThis;
+    const onPointerMove = event => {
+      const drawer = this.findPersonaDrawer();
+      if (!drawer) return;
+      if (this._desktopDrag) {
+        const dx = Number(event.clientX || 0) - this._desktopDrag.startX;
+        const dy = Number(event.clientY || 0) - this._desktopDrag.startY;
+        if (!this._desktopDrag.moved && Math.hypot(dx, dy) < 5) return;
+        if (!this._desktopDrag.moved) {
+          this._desktopDrag.moved = true;
+          drawer.classList?.add?.('is-ytps-dragging');
+          drawer.setAttribute('data-ytps-desktop-layout', 'float');
+          drawer.setAttribute('data-dragged', 'true');
+          drawer.dataset.ytpsDragged = '1';
+          drawer.style.setProperty('--ytps-side-width', `${this._desktopDrag.width}px`);
+        }
+        const { vw, vh } = this.getDesktopViewport();
+        const minTop = this.readMinDrawerTopPx();
+        const nextLeft = clampDesktopNum(this._desktopDrag.originLeft + dx, 8, Math.max(8, vw - this._desktopDrag.width - 8), 12);
+        const nextTop = clampDesktopNum(this._desktopDrag.originTop + dy, minTop, Math.max(minTop, vh - 160), minTop);
+        this._desktopDrag.lastLeft = nextLeft;
+        this._desktopDrag.lastTop = nextTop;
+        drawer.style.setProperty('--ytps-float-left', `${nextLeft}px`);
+        drawer.style.setProperty('--ytps-float-top', `${nextTop}px`);
+        return;
+      }
+      if (this._desktopResize) {
+        const dx = Number(event.clientX || 0) - this._desktopResize.startX;
+        const { vw } = this.getDesktopViewport();
+        const maxAllowed = Math.max(DESKTOP_MIN_WIDTH, Math.min(DESKTOP_MAX_WIDTH, Math.round(vw * 0.56)));
+        if (this._desktopResize.edge === 'right') {
+          const nextW = clampDesktopNum(this._desktopResize.startWidth + dx, DESKTOP_MIN_WIDTH, maxAllowed, DESKTOP_DEFAULT_WIDTH);
+          this._desktopResize.lastWidth = nextW;
+          drawer.style.setProperty('--ytps-side-width', `${nextW}px`);
+        } else {
+          const nextW = clampDesktopNum(this._desktopResize.startWidth - dx, DESKTOP_MIN_WIDTH, maxAllowed, DESKTOP_DEFAULT_WIDTH);
+          this._desktopResize.lastWidth = nextW;
+          drawer.style.setProperty('--ytps-side-width', `${nextW}px`);
+          if (this._desktopResize.mode === 'float') {
+            const deltaW = nextW - this._desktopResize.startWidth;
+            const nextLeft = clampDesktopNum(this._desktopResize.startLeft - deltaW, 8, Math.max(8, vw - nextW - 8), 12);
+            this._desktopResize.lastLeft = nextLeft;
+            drawer.style.setProperty('--ytps-float-left', `${nextLeft}px`);
+          }
+        }
+      }
+    };
+    const onPointerUp = () => {
+      const drawer = this.findPersonaDrawer();
+      if (this._desktopDrag) {
+        const fin = this._desktopDrag;
+        this._desktopDrag = null;
+        drawer?.classList?.remove?.('is-ytps-dragging');
+        if (fin.moved) {
+          const { vw } = this.getDesktopViewport();
+          if (fin.lastLeft <= DESKTOP_EDGE_SNAP_PX) {
+            this.updateDesktopLayout({ mode: 'left', width: fin.width, left: null, top: null });
+          } else if (vw > 0 && vw - (fin.lastLeft + fin.width) <= DESKTOP_EDGE_SNAP_PX) {
+            this.updateDesktopLayout({ mode: 'right', width: fin.width, left: null, top: null });
+          } else {
+            this.updateDesktopLayout({ mode: 'float', width: fin.width, left: fin.lastLeft, top: fin.lastTop });
+          }
+        }
+        return;
+      }
+      if (this._desktopResize) {
+        const fin = this._desktopResize;
+        this._desktopResize = null;
+        drawer?.classList?.remove?.('is-ytps-resizing');
+        const patch = { width: fin.lastWidth };
+        if (fin.mode === 'float') patch.left = fin.lastLeft;
+        this.updateDesktopLayout(patch);
+      }
+    };
+    const onResize = () => { this.applyDesktopLayout(); this.syncDesktopBarState(); };
+    document.addEventListener('pointermove', onPointerMove, true);
+    document.addEventListener('pointerup', onPointerUp, true);
+    document.addEventListener('pointercancel', onPointerUp, true);
+    win?.addEventListener?.('resize', onResize, { passive: true });
+    this._desktopCleanups.push(
+      () => document.removeEventListener('pointermove', onPointerMove, true),
+      () => document.removeEventListener('pointerup', onPointerUp, true),
+      () => document.removeEventListener('pointercancel', onPointerUp, true),
+      () => win?.removeEventListener?.('resize', onResize),
+    );
+  }
+  onPointerDown(event) {
+    if (event.button !== undefined && event.button !== 0) return;
+    const { isDesktop } = this.getDesktopViewport();
+    if (!isDesktop) return;
+    const drawer = this.findPersonaDrawer();
+    if (!drawer) return;
+    const resizeEl = event.target?.closest?.('.ytps-resize-handle');
+    if (resizeEl && this.desktopLayout.mode !== 'center') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      const rect = typeof drawer.getBoundingClientRect === 'function' ? drawer.getBoundingClientRect() : { left: 12, width: this.desktopLayout.width };
+      this._desktopResize = {
+        edge: resizeEl.dataset.edge === 'left' ? 'left' : 'right',
+        startX: Number(event.clientX || 0),
+        startWidth: this.desktopLayout.width,
+        startLeft: Number(rect.left || 0),
+        mode: this.desktopLayout.mode,
+        lastWidth: this.desktopLayout.width,
+        lastLeft: Number(rect.left || 0),
+      };
+      drawer.classList?.add?.('is-ytps-resizing');
+      return;
+    }
+    const dragZone = event.target?.closest?.('.ytps-desktop-drag');
+    if (dragZone) {
+      const rect = typeof drawer.getBoundingClientRect === 'function' ? drawer.getBoundingClientRect() : { left: 12, top: 56, width: this.desktopLayout.width };
+      const startW = this.desktopLayout.mode === 'center'
+        ? clampDesktopNum(rect.width || this.desktopLayout.width, DESKTOP_MIN_WIDTH, DESKTOP_MAX_WIDTH, DESKTOP_DEFAULT_WIDTH)
+        : this.desktopLayout.width;
+      this._desktopDrag = {
+        startX: Number(event.clientX || 0),
+        startY: Number(event.clientY || 0),
+        originLeft: Number(rect.left || 0),
+        originTop: Number(rect.top || this.readMinDrawerTopPx()),
+        width: startW,
+        moved: false,
+        lastLeft: Number(rect.left || 0),
+        lastTop: Number(rect.top || 0),
+      };
+    }
   }
   setLocalUi(patch = {}) {
     this.localUi = { ...this.localUi, ...patch };
@@ -111,6 +391,14 @@ class App {
       this.root.id = 'yt-persona-native-workspace';
       this.root.setAttribute('aria-label', '砚台人设馆');
       this.root.addEventListener('click', event => this.onClick(event));
+      this.root.addEventListener('pointerdown', event => this.onPointerDown(event));
+      this.root.addEventListener('dblclick', event => {
+        if (event.target?.closest?.('.ytps-desktop-drag')) {
+          this.updateDesktopLayout({ mode: this.desktopLayout.mode === 'center' ? 'right' : 'center', left: null, top: null });
+        } else if (event.target?.closest?.('.ytps-resize-handle')) {
+          this.updateDesktopLayout({ width: DESKTOP_DEFAULT_WIDTH });
+        }
+      });
       this.root.addEventListener('input', event => this.onInput(event));
       this.root.addEventListener('change', event => this.onChange(event));
       this.root.addEventListener('keydown', event => this.onKeyDown(event));
@@ -127,12 +415,28 @@ class App {
       this.root.addEventListener('drop', event => { const z = event.target.closest('.ytps-dropzone'); if (!z) return; event.preventDefault(); event.stopPropagation(); z.classList.remove('is-dragging'); this.importFiles(event.dataTransfer?.files); });
     }
     this.host.prepend(this.root);
+    this.bindDesktopWindowEvents();
+    this.applyDesktopLayout();
     return this;
   }
   open() { if (!this.mount()) return null; this.visible = true; this.render(); return this; }
   close() { this.closePersonaPreview(); this.visible = false; if (this.root && !this.root.hidden) this.root.hidden = true; return this; }
   dispose() {
     this.closePersonaPreview();
+    this._desktopDrag = null;
+    this._desktopResize = null;
+    while (this._desktopCleanups.length) {
+      try { this._desktopCleanups.pop()?.(); } catch (_) { /* ignore */ }
+    }
+    const drawer = this.findPersonaDrawer();
+    if (drawer) {
+      drawer.removeAttribute?.('data-ytps-desktop-layout');
+      drawer.removeAttribute?.('data-ytps-pinned');
+      drawer.classList?.remove?.('is-ytps-dragging', 'is-ytps-resizing');
+      drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-float-left');
+      drawer.style?.removeProperty?.('--ytps-float-top');
+    }
     this.fileInput?.remove?.();
     this.root?.remove?.();
     this.fileInput = null;
@@ -248,12 +552,30 @@ class App {
     const extBarHtml = externalTools.length > 0
       ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn' + (tool.isActive ? ' is-active' : '') + '" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"' + (tool.isActive ? ' aria-pressed="true"' : '') + '><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
       : '';
+    const desktopMode = this.desktopLayout?.mode || 'center';
+    const desktopPinned = Boolean(this.desktopLayout?.pinned && desktopMode !== 'center');
+    const desktopBarHtml =
+      '<div class="ytps-desktop-bar">' +
+      '<div class="ytps-desktop-drag" title="按住拖动可自由挪动位置，拖到左右边缘自动贴边停靠（双击切换靠右/居中）"><i class="fa-solid fa-grip-vertical" aria-hidden="true"></i><span>人设馆</span></div>' +
+      '<div class="ytps-desktop-tools">' +
+      '<div class="ytps-desktop-mode-seg" role="group" aria-label="桌面停靠位置">' +
+      '<button type="button" class="ytps-desktop-mode-btn' + (desktopMode === 'left' ? ' is-active' : '') + '" data-action="desktop-layout" data-mode="left" title="停靠到左侧（不挡中间聊天）" aria-label="停靠到左侧" aria-pressed="' + (desktopMode === 'left') + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="9.5" y1="4.5" x2="9.5" y2="19.5"/></svg></button>' +
+      '<button type="button" class="ytps-desktop-mode-btn' + (desktopMode === 'center' ? ' is-active' : '') + '" data-action="desktop-layout" data-mode="center" title="居中对齐聊天栏" aria-label="居中对齐" aria-pressed="' + (desktopMode === 'center') + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="8" y1="4.5" x2="8" y2="19.5"/><line x1="16" y1="4.5" x2="16" y2="19.5"/></svg></button>' +
+      '<button type="button" class="ytps-desktop-mode-btn' + (desktopMode === 'right' ? ' is-active' : '') + '" data-action="desktop-layout" data-mode="right" title="停靠到右侧（不挡中间聊天）" aria-label="停靠到右侧" aria-pressed="' + (desktopMode === 'right') + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="14.5" y1="4.5" x2="14.5" y2="19.5"/></svg></button>' +
+      '</div>' +
+      '<button type="button" class="ytps-desktop-pin-btn' + (desktopPinned ? ' is-active' : '') + '" data-action="desktop-pin" title="' + (desktopPinned ? '取消钉住（点击聊天区将自动收起）' : '钉住常驻（点击聊天区打字不收起）') + '" aria-label="钉住人设馆" aria-pressed="' + desktopPinned + '"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i></button>' +
+      '</div></div>';
+    const resizeHandlesHtml =
+      '<div class="ytps-resize-handle is-left" data-edge="left" title="左右拖动调整宽度（双击还原默认宽）"></div>' +
+      '<div class="ytps-resize-handle is-right" data-edge="right" title="左右拖动调整宽度（双击还原默认宽）"></div>';
     // The host already provides the surrounding persona-management title.
     // Keep this takeover focused on the four working tabs instead of adding a
     // second branded header and a low-discoverability collapse arrow.
-    this.root.innerHTML = '<div class="ytps-tabs-shell' + (externalTools.length > 0 ? ' has-ext-tools' : '') + '"><nav class=\"ytps-tabs\">' + Object.keys(TABS).map(key => '<button class=\"ytps-tab ' + (tab === key ? 'is-active' : '') + '\" data-action=\"tab\" data-tab=\"' + key + '\"><i class=\"fa-solid ' + TABS[key].icon + '\"></i><span>' + TABS[key].label + '</span></button>').join('') + '</nav>' + extBarHtml + '</div>' +
-      '<div class=\"ytps-body\">' + this.view() + '</div>';
+    this.root.innerHTML = desktopBarHtml + '<div class="ytps-tabs-shell' + (externalTools.length > 0 ? ' has-ext-tools' : '') + '"><nav class=\"ytps-tabs\">' + Object.keys(TABS).map(key => '<button class=\"ytps-tab ' + (tab === key ? 'is-active' : '') + '\" data-action=\"tab\" data-tab=\"' + key + '\"><i class=\"fa-solid ' + TABS[key].icon + '\"></i><span>' + TABS[key].label + '</span></button>').join('') + '</nav>' + extBarHtml + '</div>' +
+      '<div class=\"ytps-body\">' + this.view() + '</div>' + resizeHandlesHtml;
     if (this.root.hidden !== !this.visible) this.root.hidden = !this.visible;
+    this.applyDesktopLayout();
+    this.syncDesktopBarState();
     this.syncDrawerListHeight(tab);
     if (tab === 'assistant') {
       requestAnimationFrame(() => {
@@ -1355,6 +1677,23 @@ class App {
         return;
       }
     }
+    if (action === 'desktop-layout') {
+      const nextMode = String(el.dataset.mode || 'center');
+      if (nextMode === 'center') {
+        this.updateDesktopLayout({ mode: 'center', pinned: false, left: null, top: null });
+      } else if (nextMode === 'left' || nextMode === 'right') {
+        this.updateDesktopLayout({ mode: nextMode, left: null, top: null });
+      }
+      return;
+    }
+    if (action === 'desktop-pin') {
+      if (this.desktopLayout.mode === 'center') {
+        this.updateDesktopLayout({ mode: 'right', pinned: true, left: null, top: null });
+      } else {
+        this.updateDesktopLayout({ pinned: !this.desktopLayout.pinned });
+      }
+      return;
+    }
     if (action === 'preview-asset') { this.previewAsset(el.dataset.url, el.dataset.name || '图库预览', el.dataset.fallback || ''); return; }
     if (action === 'lightbox-close') { el.closest('.ytps-lightbox')?.remove?.(); return; }
     if (action === 'preview-persona') { this.previewPersona(el.dataset.id); return; }
@@ -2088,6 +2427,21 @@ class App {
     }
   }
   onKeyDown(event) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && String(event.key || '').toLowerCase() === 's') {
+      const tab = this.state.activeTab || 'current';
+      const saveBtn =
+        tab === 'editor'
+          ? this.root?.querySelector?.('[data-action="save-editor"]')
+          : tab === 'create'
+            ? this.root?.querySelector?.('[data-action="save-new-persona"]')
+            : null;
+      if (saveBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        saveBtn.click();
+        return;
+      }
+    }
     if (event.key === 'Escape' && this.root?.querySelector?.('.ytps-preview-overlay')) {
       event.preventDefault();
       event.stopPropagation();
