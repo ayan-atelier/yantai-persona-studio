@@ -4,11 +4,11 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.17';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.18';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.16';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.18';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.17';
+import * as uiModule from './ui.js?v=1.2.18';
 import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.16';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
@@ -2080,6 +2080,27 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         await save();
         return true;
       },
+      async setPersonaGroupBatch(personaIds = [], groupId = '__uncategorized__') {
+        const ids = [...new Set((Array.isArray(personaIds) ? personaIds : []).map(v => String(v || '').trim()).filter(Boolean))];
+        if (!ids.length) return { ok: false, count: 0 };
+        const wanted = String(groupId || '__uncategorized__');
+        if (wanted !== '__uncategorized__' && !state.personaGroups.some(group => String(group?.id || '') === wanted)) {
+          return { ok: false, count: 0 };
+        }
+        state.personaMeta = state.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {};
+        for (const id of ids) {
+          const current = state.personaMeta[id] && typeof state.personaMeta[id] === 'object' ? state.personaMeta[id] : {};
+          if (wanted === '__uncategorized__') {
+            const { groupId: _groupId, ...rest } = current;
+            if (Object.keys(rest).length) state.personaMeta[id] = rest;
+            else delete state.personaMeta[id];
+          } else {
+            state.personaMeta[id] = { ...current, groupId: wanted };
+          }
+        }
+        await save();
+        return { ok: true, count: ids.length };
+      },
       async setDefault(id) { await adapter.setDefault(id || null); await refresh(); },
       async updatePersona(id, patch) {
         const prevSnap = state?.personaMeta?.[id]?.snapshot;
@@ -2229,6 +2250,34 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         await refresh();
         await save({ syncGallery: false });
         return true;
+      },
+      async deletePersonasBatch(ids = []) {
+        const res = await adapter.deletePersonasBatch?.(ids);
+        if (!res || res.cancelled) return { ok: false, cancelled: true, count: 0, failedCount: 0, removed: [] };
+        const removed = Array.isArray(res.removed) ? res.removed : [];
+        const failed = Array.isArray(res.failed) ? res.failed : [];
+        if (removed.length) {
+          state.personaMeta = state.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {};
+          const stamp = Date.now();
+          for (const key of removed) {
+            adapter?.markPersonaDeletedLocally?.(key);
+            adapter?.markAvatarFileRemoved?.(key);
+            state.personaMeta[String(key)] = { deletedAt: stamp };
+          }
+          if (app?.state?.editingPersonaId && removed.includes(String(app.state.editingPersonaId))) {
+            app.setLocalUi?.({ editingPersonaId: '', editorDraft: null });
+          }
+          await new Promise(resolve => setTimeout(resolve, 160));
+          await refresh();
+          await save({ syncGallery: false });
+        }
+        return {
+          ok: removed.length > 0 || failed.length === 0,
+          cancelled: false,
+          count: removed.length,
+          failedCount: failed.length,
+          removed,
+        };
       },
       async purgeOrphanPersonas() {
         const res = await adapter.purgeOrphanPersonas?.();

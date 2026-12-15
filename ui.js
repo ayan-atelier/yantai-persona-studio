@@ -440,21 +440,15 @@ class App {
     return this.personaGroups().some(group => String(group.id) === String(wanted)) ? String(wanted) : UNCATEGORIZED_GROUP;
   }
   personaGroupName(persona) { return this.personaGroups().find(group => String(group.id) === this.personaGroupId(persona))?.name || '默认'; }
-  library() {
+  filteredLibraryPersonas() {
     const q = String(this.state.query || '').toLowerCase();
     const groups = this.personaGroups();
     const requestedGroup = String(this.state.libraryGroup || 'all');
     const selectedGroup = requestedGroup === 'all' || groups.some(group => String(group.id) === requestedGroup) ? requestedGroup : 'all';
-    const groupOptions = '<option value="all" ' + (selectedGroup === 'all' ? 'selected' : '') + '>全部</option>' + groups.map(group => '<option value="' + esc(group.id) + '" ' + (selectedGroup === String(group.id) ? 'selected' : '') + '>' + esc(group.name) + '</option>').join('');
-    const selectedCustomGroup = selectedGroup !== 'all' && selectedGroup !== UNCATEGORIZED_GROUP ? groups.find(group => String(group.id) === selectedGroup) : null;
-    const groupManage = selectedCustomGroup ? '<span class="ytps-group-manage" role="group" aria-label="管理分组"><button class="ytps-icon-btn ytps-group-manage-btn" data-action="rename-persona-group" data-id="' + esc(selectedCustomGroup.id) + '" title="重命名分组" aria-label="重命名分组"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn ytps-group-manage-btn ytps-danger" data-action="delete-persona-group" data-id="' + esc(selectedCustomGroup.id) + '" title="删除分组" aria-label="删除分组"><i class="fa-solid fa-trash"></i></button></span>' : '';
     const tagStats = this.allActiveTagStats();
     const availableTagKeys = new Set(tagStats.map(item => item.name.toLocaleLowerCase()));
     const activeTags = normalizePersonaTagList(this.state.libraryTags).filter(name => availableTagKeys.has(name.toLocaleLowerCase()));
     const activeTagKeys = new Set(activeTags.map(name => name.toLocaleLowerCase()));
-    // SillyTavern keeps native persona entries in insertion order, so the
-    // oldest persona is first and the newest is last. Reverse the filtered
-    // result so recent personas are immediately visible at the top.
     const list = this.state.personas.filter(p => {
       const pTags = this.personaTagsFor(p);
       const pTagText = pTags.map(t => t.name).join(' ');
@@ -468,6 +462,26 @@ class App {
       }
       return true;
     }).slice().reverse();
+    return { q, groups, selectedGroup, tagStats, activeTags, activeTagKeys, list };
+  }
+  library() {
+    const { q, groups, selectedGroup, tagStats, activeTags, activeTagKeys, list } = this.filteredLibraryPersonas();
+    const groupOptions = '<option value="all" ' + (selectedGroup === 'all' ? 'selected' : '') + '>全部</option>' + groups.map(group => '<option value="' + esc(group.id) + '" ' + (selectedGroup === String(group.id) ? 'selected' : '') + '>' + esc(group.name) + '</option>').join('');
+    const selectedCustomGroup = selectedGroup !== 'all' && selectedGroup !== UNCATEGORIZED_GROUP ? groups.find(group => String(group.id) === selectedGroup) : null;
+    const groupManage = selectedCustomGroup ? '<span class="ytps-group-manage" role="group" aria-label="管理分组"><button class="ytps-icon-btn ytps-group-manage-btn" data-action="rename-persona-group" data-id="' + esc(selectedCustomGroup.id) + '" title="重命名分组" aria-label="重命名分组"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn ytps-group-manage-btn ytps-danger" data-action="delete-persona-group" data-id="' + esc(selectedCustomGroup.id) + '" title="删除分组" aria-label="删除分组"><i class="fa-solid fa-trash"></i></button></span>' : '';
+    const batchMode = Boolean(this.state.libraryBatchMode);
+    const validIdSet = new Set((this.state.personas || []).map(p => String(p?.id || '')).filter(Boolean));
+    const selectedIds = (Array.isArray(this.state.librarySelectedIds) ? this.state.librarySelectedIds : []).map(v => String(v || '')).filter(id => validIdSet.has(id));
+    if (selectedIds.length !== (this.state.librarySelectedIds || []).length) {
+      this.state.librarySelectedIds = selectedIds;
+    }
+    const selectedSet = new Set(selectedIds);
+    const selCount = selectedSet.size;
+    const visibleAllSelected = list.length > 0 && list.every(p => selectedSet.has(String(p.id)));
+    const batchGroupOptions = '<option value="" selected>移入分组…</option>' + groups.map(group => '<option value="' + esc(group.id) + '">移入：' + esc(group.name) + '</option>').join('');
+    const batchBar = batchMode
+      ? '<div class="ytps-batch-bar" role="region" aria-label="批量整理人设"><div class="ytps-batch-bar-left"><span class="ytps-batch-count">已选 ' + selCount + ' 项</span><button type="button" class="ytps-btn" data-action="' + (visibleAllSelected ? 'batch-clear-selection' : 'batch-select-visible') + '">' + (visibleAllSelected ? '取消全选' : '全选当前') + '</button>' + (selCount > 0 && !visibleAllSelected ? '<button type="button" class="ytps-btn" data-action="batch-clear-selection">清空</button>' : '') + '</div><div class="ytps-batch-bar-right"><select class="ytps-input ytps-batch-group-select" data-field="batchMoveGroup" aria-label="批量移入分组" ' + (selCount === 0 ? 'disabled' : '') + '>' + batchGroupOptions + '</select><button type="button" class="ytps-btn ytps-danger ytps-batch-delete-btn" data-action="batch-delete-personas" ' + (selCount === 0 ? 'disabled' : '') + '><i class="fa-solid fa-trash-can"></i> 删除' + (selCount > 0 ? ' (' + selCount + ')' : '') + '</button></div></div>'
+      : '';
     const tagFilterBar = tagStats.length > 0
       ? '<div class="ytps-tag-filter-bar" role="list" aria-label="按人设标签筛选"><span class="ytps-tag-filter-label"><i class="fa-solid fa-tags" aria-hidden="true"></i></span>' + tagStats.map(tag => this.renderTagPill(tag, { active: activeTagKeys.has(tag.name.toLocaleLowerCase()), count: tag.count })).join('') + (activeTags.length ? '<button type="button" class="ytps-tag-clear" data-action="clear-tag-filter">清除</button>' : '') + '</div>'
       : '';
@@ -476,7 +490,8 @@ class App {
       ? '<div class="ytps-orphan-bar" role="status"><span><i class="fa-solid fa-triangle-exclamation"></i> 检测到 <b>' + orphanCount + '</b> 份原头像小图已删除的残留人设（可点右侧垃圾桶删除、进编辑补传新头像，或一键清理）</span><button class="ytps-btn ytps-danger" data-action="purge-orphan-personas"><i class="fa-solid fa-trash-can"></i> 一键清理残留</button></div>'
       : '';
     const emptyText = (activeTags.length || q) ? '没有符合当前筛选条件的人设。' : '这个分组里还没有人设。';
-    return '<div class="ytps-toolbar"><input class="ytps-input" data-field="query" value="' + esc(this.state.query || '') + '" placeholder="搜索人设档案…"><select class="ytps-input ytps-library-group" data-field="libraryGroup" aria-label="筛选人设分组">' + groupOptions + '</select>' + groupManage + '<span class="ytps-count">' + list.length + ' / ' + this.state.personas.length + '</span><button class="ytps-btn ytps-group-create" data-action="create-persona-group"><i class="fa-solid fa-folder-plus"></i> 新建分组</button></div>' + tagFilterBar + orphanBar + (list.length ? '<div class="ytps-persona-list">' + list.map(p => this.personaRow(p, activeTagKeys)).join('') + '</div>' : '<div class="ytps-empty">' + emptyText + '</div>');
+    const batchToggleBtn = '<button type="button" class="ytps-btn ytps-batch-toggle ' + (batchMode ? 'is-active' : '') + '" data-action="toggle-library-batch" title="' + (batchMode ? '退出批量整理' : '多选人设进行批量删除或批量移入分组') + '"><i class="fa-solid ' + (batchMode ? 'fa-check' : 'fa-list-check') + '"></i> ' + (batchMode ? '完成' : '批量') + '</button>';
+    return '<div class="ytps-toolbar"><input class="ytps-input" data-field="query" value="' + esc(this.state.query || '') + '" placeholder="搜索"><select class="ytps-input ytps-library-group" data-field="libraryGroup" aria-label="筛选人设分组">' + groupOptions + '</select>' + groupManage + '<span class="ytps-count">' + list.length + ' / ' + this.state.personas.length + '</span><button class="ytps-btn ytps-group-create" data-action="create-persona-group"><i class="fa-solid fa-folder-plus"></i> 新建分组</button>' + batchToggleBtn + '</div>' + batchBar + tagFilterBar + orphanBar + (list.length ? '<div class="ytps-persona-list">' + list.map(p => this.personaRow(p, activeTagKeys, { batchMode, batchSelected: selectedSet.has(String(p.id)) })).join('') + '</div>' : '<div class="ytps-empty">' + emptyText + '</div>');
   }
   personaBindingLabel(p) {
     const bindings = this.state.bindings || {};
@@ -504,13 +519,15 @@ class App {
     if (p.isCurrent) return '当前使用 · 未单独绑定';
     return '未绑定';
   }
-  personaRow(p, activeTagKeys = null) {
+  personaRow(p, activeTagKeys = null, { batchMode = false, batchSelected = false } = {}) {
     const binding = this.personaBindingLabel(p);
     const note = p.title || '原生人设';
     const groupOptions = this.personaGroups().map(group => '<option value="' + esc(group.id) + '" ' + (this.personaGroupId(p) === String(group.id) ? 'selected' : '') + '>' + esc(group.name) + '</option>').join('');
-    const useAction = p.isCurrent
-      ? '<span class="ytps-current-state" role="status" title="当前正在使用的人设">当前</span>'
-      : '<button class="ytps-btn ytps-primary" data-action="use" data-id="' + esc(p.id) + '">设为当前</button>';
+    const useAction = batchMode
+      ? (p.isCurrent ? '<span class="ytps-current-state" role="status">当前</span>' : '')
+      : (p.isCurrent
+        ? '<span class="ytps-current-state" role="status" title="当前正在使用的人设">当前</span>'
+        : '<button class="ytps-btn ytps-primary" data-action="use" data-id="' + esc(p.id) + '">设为当前</button>');
     const rowFallback = galleryFallbackUrl(p.avatarRef, 'persona');
     const avatarHtml = p.avatarRef && !p.avatarMissing
       ? '<img src="' + esc(p.avatarRef) + '"' + (rowFallback ? ' data-fallback-src="' + esc(rowFallback) + '"' : '') + ' alt="">'
@@ -520,9 +537,14 @@ class App {
       : '';
     const rowTags = this.personaTagsFor(p);
     const tagsHtml = rowTags.length
-      ? '<div class="ytps-row-tags" role="list" aria-label="人设标签">' + rowTags.map(tag => this.renderTagPill(tag, { active: Boolean(activeTagKeys?.has?.(tag.name.toLocaleLowerCase())) })).join('') + '</div>'
+      ? '<div class="ytps-row-tags" role="list" aria-label="人设标签">' + rowTags.map(tag => this.renderTagPill(tag, { active: Boolean(activeTagKeys?.has?.(tag.name.toLocaleLowerCase())), staticPill: batchMode })).join('') + '</div>'
       : '';
-    return '<article class="ytps-persona-row ' + (p.isCurrent ? 'is-current' : '') + (p.avatarMissing ? ' is-orphan' : '') + '"><div class="ytps-row-avatar" data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="点击完整浏览人设档案">' + avatarHtml + '<span class="ytps-image-fade"></span></div><div class="ytps-row-main" data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="点击完整浏览人设档案"><div class="ytps-row-title"><strong>' + esc(p.name) + '</strong><span class="ytps-binding-inline">（' + esc(binding) + '）</span>' + (p.isDefault ? '<span class="ytps-chip">默认</span>' : '') + warnChip + '</div><div class="ytps-row-meta"><small>' + esc(note) + '</small><div class="ytps-row-primary">' + useAction + '</div></div><p>' + esc(short(p.description || '暂无描述', 800)) + '</p>' + tagsHtml + '</div><div class="ytps-row-actions"><label class="ytps-persona-group"><select data-field="personaGroup" data-id="' + esc(p.id) + '" aria-label="移动' + esc(p.name) + '到分组">' + groupOptions + '</select></label><div class="ytps-row-tools"><button class="ytps-icon-btn" data-action="edit-persona" data-id="' + esc(p.id) + '" title="编辑人设"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn" data-action="copy-persona" data-id="' + esc(p.id) + '" title="复制人设"><i class="fa-solid fa-copy"></i></button><button class="ytps-icon-btn ytps-danger" data-action="delete-persona" data-id="' + esc(p.id) + '" title="删除人设"><i class="fa-solid fa-trash"></i></button></div></div></article>';
+    const mainAction = batchMode ? 'batch-toggle-persona' : 'preview-persona';
+    const mainTitle = batchMode ? (batchSelected ? '点击取消选中此人设' : '点击选中此人设') : '点击完整浏览人设档案';
+    const rightColHtml = batchMode
+      ? '<div class="ytps-row-batch-col"><button type="button" class="ytps-batch-check ' + (batchSelected ? 'is-checked' : '') + '" data-action="batch-toggle-persona" data-id="' + esc(p.id) + '" aria-pressed="' + (batchSelected ? 'true' : 'false') + '" aria-label="' + (batchSelected ? '取消选中' : '选中') + esc(p.name) + '"><i class="fa-solid fa-check"></i></button></div>'
+      : '<div class="ytps-row-actions"><label class="ytps-persona-group"><select data-field="personaGroup" data-id="' + esc(p.id) + '" aria-label="移动' + esc(p.name) + '到分组">' + groupOptions + '</select></label><div class="ytps-row-tools"><button class="ytps-icon-btn" data-action="edit-persona" data-id="' + esc(p.id) + '" title="编辑人设"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn" data-action="copy-persona" data-id="' + esc(p.id) + '" title="复制人设"><i class="fa-solid fa-copy"></i></button><button class="ytps-icon-btn ytps-danger" data-action="delete-persona" data-id="' + esc(p.id) + '" title="删除人设"><i class="fa-solid fa-trash"></i></button></div></div>';
+    return '<article class="ytps-persona-row ' + (p.isCurrent ? 'is-current' : '') + (p.avatarMissing ? ' is-orphan' : '') + (batchMode ? ' is-batch-mode' : '') + (batchSelected ? ' is-batch-selected' : '') + '"><div class="ytps-row-avatar" data-action="' + mainAction + '" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="' + mainTitle + '">' + avatarHtml + '<span class="ytps-image-fade"></span></div><div class="ytps-row-main" data-action="' + mainAction + '" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="' + mainTitle + '"><div class="ytps-row-title"><strong>' + esc(p.name) + '</strong><span class="ytps-binding-inline">（' + esc(binding) + '）</span>' + (p.isDefault ? '<span class="ytps-chip">默认</span>' : '') + warnChip + '</div><div class="ytps-row-meta"><small>' + esc(note) + '</small><div class="ytps-row-primary">' + useAction + '</div></div><p>' + esc(short(p.description || '暂无描述', 800)) + '</p>' + tagsHtml + '</div>' + rightColHtml + '</article>';
   }
   editorPersona() {
     if (this.state.activeTab === 'create' || this.state.creatingPersona) return {};
@@ -1191,7 +1213,63 @@ class App {
       try { await this.call('createPersonaGroup', name); } catch (error) { this.options.report?.(error.message || String(error), 'error'); }
       return;
     }
+    if (action === 'toggle-library-batch') {
+      this.state.libraryBatchMode = !this.state.libraryBatchMode;
+      this.state.librarySelectedIds = [];
+      this.render();
+      return;
+    }
+    if (action === 'batch-toggle-persona') {
+      const id = String(el.dataset.id || '').trim();
+      if (!id) return;
+      const cur = new Set((Array.isArray(this.state.librarySelectedIds) ? this.state.librarySelectedIds : []).map(v => String(v || '')));
+      if (cur.has(id)) cur.delete(id);
+      else cur.add(id);
+      this.state.librarySelectedIds = [...cur];
+      this.render();
+      return;
+    }
+    if (action === 'batch-select-visible') {
+      const { list } = this.filteredLibraryPersonas();
+      const cur = new Set((Array.isArray(this.state.librarySelectedIds) ? this.state.librarySelectedIds : []).map(v => String(v || '')));
+      for (const item of list) {
+        if (item?.id) cur.add(String(item.id));
+      }
+      this.state.librarySelectedIds = [...cur];
+      this.render();
+      return;
+    }
+    if (action === 'batch-clear-selection') {
+      this.state.librarySelectedIds = [];
+      this.render();
+      return;
+    }
+    if (action === 'batch-delete-personas') {
+      const ids = (Array.isArray(this.state.librarySelectedIds) ? this.state.librarySelectedIds : []).map(v => String(v || '')).filter(Boolean);
+      if (!ids.length) return;
+      try {
+        const res = await this.call('deletePersonasBatch', ids);
+        if (res?.cancelled) return;
+        const removedSet = new Set((Array.isArray(res?.removed) ? res.removed : []).map(v => String(v)));
+        this.state.librarySelectedIds = ids.filter(id => !removedSet.has(id));
+        if (this.state.librarySelectedIds.length === 0) {
+          this.state.libraryBatchMode = false;
+        }
+        this.render();
+        if (res?.count > 0) {
+          const suffix = res.failedCount > 0 ? `（另有 ${res.failedCount} 份删除失败）` : '';
+          this.options.report?.(`已批量删除 ${res.count} 份人设${suffix}。`, 'success');
+        }
+      } catch (error) {
+        this.options.report?.(error.message || String(error), 'error');
+      }
+      return;
+    }
     if (action === 'tab') {
+      if (el.dataset.tab !== 'library') {
+        this.state.libraryBatchMode = false;
+        this.state.librarySelectedIds = [];
+      }
       this.state.activeTab = el.dataset.tab;
       this.state.creatingPersona = this.state.activeTab === 'create';
       if (this.state.creatingPersona) {
@@ -1948,6 +2026,23 @@ class App {
     }
     if (field === 'personaGroup') {
       this.call('setPersonaGroupForPersona', event.target.dataset.id, String(value || UNCATEGORIZED_GROUP)).catch(error => this.options.report?.(error.message || String(error), 'error'));
+      return;
+    }
+    if (field === 'batchMoveGroup') {
+      const targetGroup = String(value || '').trim();
+      event.target.value = '';
+      const ids = (Array.isArray(this.state.librarySelectedIds) ? this.state.librarySelectedIds : []).map(v => String(v || '')).filter(Boolean);
+      if (!targetGroup || !ids.length) return;
+      const groupName = this.personaGroups().find(g => String(g.id) === targetGroup)?.name || '默认';
+      this.call('setPersonaGroupBatch', ids, targetGroup)
+        .then(res => {
+          if (res?.ok && res.count > 0) {
+            this.state.librarySelectedIds = [];
+            this.render();
+            this.options.report?.(`已将 ${res.count} 份人设移入分组「${groupName}」。`, 'success');
+          }
+        })
+        .catch(error => this.options.report?.(error.message || String(error), 'error'));
       return;
     }
     this.state[field] = value;

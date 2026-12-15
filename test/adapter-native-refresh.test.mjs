@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   updateNativePersona,
@@ -24,6 +27,7 @@ import {
   clearLocalPersonaModificationsForTest,
   syncActivePersonaUserName,
   deleteNativePersona,
+  deleteNativePersonasBatch,
   reconcileMissingAvatarPersonas,
   purgeOrphanNativePersonas,
   isPersonaDeletedLocally,
@@ -1150,6 +1154,136 @@ test('gallery view v1.2.14: renders rename pencil button, inline rename form, an
   const editingHtml = ui.gallery();
   assert.match(editingHtml, /ytps-asset-rename-input/, '进入改名状态后应渲染内联改名输入框');
   assert.match(editingHtml, /data-action="save-rename-asset"/, '应提供保存改名按钮');
+});
+
+test('v1.2.18 deleteNativePersona & deleteNativePersonasBatch bypass /persona-delete slash command and delete cleanly', async () => {
+  const prevFetch = globalThis.fetch;
+  clearLocalPersonaModificationsForTest();
+  const deleteApiCalls = [];
+  let slashCalls = 0;
+  let confirmCalls = 0;
+  let confirmAnswer = true;
+  let selectedAvatar = 'a.png';
+  let saves = 0;
+
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/avatars/get')) {
+      return { ok: true, json: async () => ['a.png', 'b.png', 'c.png'] };
+    }
+    if (String(url).includes('/api/avatars/delete')) {
+      const payload = JSON.parse(init?.body || '{}');
+      deleteApiCalls.push(payload.avatar);
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  try {
+    const context = {
+      user_avatar: selectedAvatar,
+      chatMetadata: {},
+      getRequestHeaders: () => ({ 'X-CSRF-Token': 'tok' }),
+      powerUserSettings: {
+        default_persona: 'b.png',
+        personas: {
+          'a.png': '陈令仪',
+          'b.png': '霍令仪',
+          'c.png': '裴知妙',
+          'd-orphan.png': '残留无图人设',
+        },
+        persona_descriptions: {
+          'a.png': { description: 'A简介', title: '' },
+          'b.png': { description: 'B简介', title: '' },
+          'c.png': { description: 'C简介', title: '' },
+          'd-orphan.png': { description: 'D简介', title: '' },
+        },
+      },
+      Popup: {
+        show: {
+          confirm: async () => {
+            confirmCalls += 1;
+            return confirmAnswer;
+          },
+        },
+      },
+      executeSlashCommands: async () => {
+        slashCalls += 1;
+        throw new Error('SlashCommandParserError: Unknown command "/persona-delete"');
+      },
+      saveSettingsDebounced() { saves += 1; },
+      saveMetadata() {},
+      eventSource: { emit() {} },
+    };
+    const api = {
+      get user_avatar() { return selectedAvatar; },
+      setUserAvatar(id) {
+        selectedAvatar = id;
+        context.user_avatar = id;
+      },
+      getUserAvatars() {},
+    };
+
+    // 1) 单删：绝不调用 /persona-delete 斜杠命令，直接走 /api/avatars/delete + 记录清理
+    const okSingle = await deleteNativePersona('b.png', context, api);
+    assert.equal(okSingle, true);
+    assert.equal(slashCalls, 0, '严禁调用可能不存在的 /persona-delete 斜杠命令');
+    assert.deepEqual(deleteApiCalls, ['b.png']);
+    assert.equal('b.png' in context.powerUserSettings.personas, false);
+    assert.equal(context.powerUserSettings.default_persona, null);
+    assert.equal(selectedAvatar, 'a.png', '删除非当前人设不得切换当前使用中的人设');
+
+    // 2) 批量多选删除：只弹一次确认、同时清理正常图与无原图残留，删到当前人设自动安全切回剩余人设 c.png
+    const prevConfirmCount = confirmCalls;
+    const batchRes = await deleteNativePersonasBatch(['a.png', 'd-orphan.png'], { context, api });
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchRes.cancelled, false);
+    assert.equal(confirmCalls, prevConfirmCount + 1, '批量删除应仅弹一次汇总确认');
+    assert.equal(slashCalls, 0);
+    assert.deepEqual(deleteApiCalls, ['b.png', 'a.png'], '无原图残留项不重复发无意义的删除图片请求');
+    assert.deepEqual(Object.keys(context.powerUserSettings.personas), ['c.png']);
+    assert.equal(selectedAvatar, 'c.png', '批量删除包含当前人设时应无缝切换至剩余人设');
+    assert.ok(saves >= 2);
+  } finally {
+    clearLocalPersonaModificationsForTest();
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('v1.2.18 library toolbar polish, batch delete/move-group UI, and mobile gallery selection height fix', () => {
+  const ui = createApp({});
+  ui.setLocalUi({ tab: 'library' });
+  ui.update({
+    personas: [
+      { id: 'p1.png', name: '裴知妙', title: '女主', description: '简介1', isCurrent: true },
+      { id: 'p2.png', name: '陈令仪', title: '配角', description: '简介2', isCurrent: false },
+    ],
+    state: {
+      personaGroups: [{ id: 'grp_ancient', name: '古风' }],
+      personaMeta: {},
+    },
+  });
+
+  const normalHtml = ui.library();
+  assert.match(normalHtml, /placeholder="搜索"/, '搜索框占位精简为「搜索」');
+  assert.match(normalHtml, /data-action="toggle-library-batch"[^>]*>.*批量<\/button>/, '工具栏提供简洁「批量」按钮');
+  assert.doesNotMatch(normalHtml, /ytps-batch-bar/, '未开启批量模式时不占视线渲染批量条');
+
+  ui.state.libraryBatchMode = true;
+  ui.state.librarySelectedIds = ['p2.png'];
+  const batchHtml = ui.library();
+  assert.match(batchHtml, /ytps-batch-bar/, '开启批量模式后渲染批量操作条');
+  assert.match(batchHtml, /已选 1 项/);
+  assert.match(batchHtml, /data-field="batchMoveGroup"/, '批量条包含批量移入分组下拉框');
+  assert.match(batchHtml, /data-action="batch-delete-personas"[^>]*>.*删除 \(1\)<\/button>/, '批量条包含带数量的一键删除按钮');
+  assert.match(batchHtml, /ytps-batch-check is-checked/, '已勾选人设卡渲染选中态勾选框');
+
+  const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.match(
+    css,
+    /\.ytps-gallery-selection\s*\{\s*flex-direction:column;\s*align-items:stretch;\s*\}\s*\r?\n\s*\.ytps-gallery-selection-head\s*\{\s*flex:0 0 auto;\s*width:100%;\s*\}/,
+    '手机端必须重置 .ytps-gallery-selection-head 的 flex-basis，防止纵排时撑出 180px 空壳高度',
+  );
 });
 
 

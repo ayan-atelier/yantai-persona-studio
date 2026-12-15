@@ -1728,71 +1728,124 @@ export async function purgeOrphanNativePersonas(ids = null, { context = getStCon
   return { ok: true, removed: res.removed, cancelled: false };
 }
 
-/** Use the native confirmation and deletion path for a persona, falling back to direct orphan cleanup when its avatar file is already gone (HTTP 404). */
+/**
+ * Delete a persona's avatar file via SillyTavern's standard HTTP endpoint.
+ * Treats HTTP 404 as already-gone so stale/orphan records can still be cleaned up.
+ */
+async function deleteAvatarFileOnServer(avatarId, context = getStContext()) {
+  const target = String(avatarId || '').trim();
+  if (!target) return { ok: false, status: 0 };
+  if (typeof fetch !== 'function') return { ok: true, status: 200, skipped: true };
+  try {
+    const getHeaders = context?.getRequestHeaders || globalThis.getRequestHeaders;
+    const rawHeaders = typeof getHeaders === 'function' ? getHeaders() : {};
+    const headers = { 'Content-Type': 'application/json', ...(rawHeaders && typeof rawHeaders === 'object' ? rawHeaders : {}) };
+    const response = await fetch('/api/avatars/delete', {
+      method: 'POST',
+      headers,
+      cache: 'no-cache',
+      body: JSON.stringify({ avatar: target }),
+    });
+    if (response?.ok || response?.status === 404) {
+      return { ok: true, status: Number(response?.status || 200) };
+    }
+    return { ok: false, status: Number(response?.status || 0) };
+  } catch (error) {
+    return { ok: false, status: 0, error };
+  }
+}
+
+/**
+ * Delete a single persona cleanly across ALL SillyTavern versions via
+ * `/api/avatars/delete` + `purgeNativePersonaRecords`, avoiding the
+ * `/persona-delete` slash command (which is missing on older ST builds and
+ * triggers lingering SlashCommandParserError red toasts) and never switching
+ * away from unrelated active/default bindings.
+ */
 export async function deleteNativePersona(id, context = getStContext(), api = null, { skipConfirm = false } = {}) {
   const avatarId = String(id || '').trim();
   if (!avatarId) return false;
 
+  const settings = powerSettings(context);
+  const personaName = String(settings.personas?.[avatarId] || avatarId);
   const fileKey = avatarFileName(avatarId) || avatarId;
   const inv = await fetchExistingAvatarFiles({ context });
-  if (inv.ok && inv.files instanceof Set && !inv.files.has(fileKey)) {
-    const settings = powerSettings(context);
-    const personaName = String(settings.personas?.[avatarId] || avatarId);
-    if (!skipConfirm) {
-      const safeName = escapeHtmlLite(personaName);
-      const confirmed = await confirmNativePersonaDelete(
-        `删除人设：${personaName}`,
-        `该人设的原头像小图文件已不存在。<br>确认直接清理「<b>${safeName}</b>」的残留设定记录吗？`,
-        `确认清理人设「${personaName}」的残留记录吗？（原头像小图已不存在）`,
-        context,
-      );
-      if (!confirmed) return 'cancelled';
-    }
-    await purgeNativePersonaRecords([avatarId], { context, api, emitEvents: true });
-    return true;
+  const avatarMissing = Boolean(inv.ok && inv.files instanceof Set && !inv.files.has(fileKey));
+
+  if (!skipConfirm) {
+    const safeName = escapeHtmlLite(personaName);
+    const title = `删除人设：${personaName}`;
+    const bodyHtml = avatarMissing
+      ? `该人设的原头像小图文件已不存在。<br>确认直接清理「<b>${safeName}</b>」的残留设定记录吗？`
+      : `确认彻底删除人设「<b>${safeName}</b>」及其关联头像吗？<br>删除后无法恢复。`;
+    const fallbackText = avatarMissing
+      ? `确认清理人设「${personaName}」的残留记录吗？（原头像小图已不存在）`
+      : `确认彻底删除人设「${personaName}」及其关联头像吗？删除后无法恢复。`;
+    const confirmed = await confirmNativePersonaDelete(title, bodyHtml, fallbackText, context);
+    if (!confirmed) return 'cancelled';
   }
 
-  // Delete by explicit avatar id through SillyTavern's own command. The old
-  // path first selected the target with setUserAvatar(), which could trigger
-  // auto-locking for the current chat. Deleting an ordinary archive persona
-  // could then make the default persona appear to be unbound after reload.
-  // The native command keeps current/default/card bindings untouched and
-  // still uses the native confirmation UI.
-  const escapedId = avatarId.replace(/([\\"])/g, '\\\\$1');
-  const commandResult = await executeNativeCommand(`/persona-delete persona="${escapedId}"${skipConfirm ? ' silent=true' : ''}`, context);
-  // `null` alone means no runner. A runner may legitimately resolve to
-  // `undefined` after handling the command, so that value is still treated as
-  // handled rather than falling back to the active-persona button path.
-  if (commandResult !== null) {
-    const value = commandResult && typeof commandResult === 'object' && 'pipe' in commandResult
-      ? commandResult.pipe
-      : commandResult;
-    const ok = value !== false && value !== 'false';
-    if (ok) {
-      markPersonaDeletedLocally(avatarId);
-      markAvatarFileRemoved(avatarId);
-      await flushNativeSettingsSave(context);
-      return true;
-    }
-    const recheck = await fetchExistingAvatarFiles({ context });
-    if (recheck.ok && recheck.files instanceof Set) {
-      if (recheck.files.has(fileKey)) {
-        return 'cancelled';
-      }
-      await purgeNativePersonaRecords([avatarId], { context, api, emitEvents: true });
-      return true;
-    }
-    return false;
+  if (!avatarMissing) {
+    const delRes = await deleteAvatarFileOnServer(avatarId, context);
+    if (!delRes.ok) return false;
   }
+
+  await purgeNativePersonaRecords([avatarId], { context, api, emitEvents: true });
+  return true;
+}
+
+/**
+ * Batch-delete multiple personas with a single confirmation dialog, single
+ * settings flush, and single native avatar list refresh.
+ */
+export async function deleteNativePersonasBatch(ids = [], { context = getStContext(), api = null, skipConfirm = false } = {}) {
+  const settings = powerSettings(context);
+  const personas = settings.personas && typeof settings.personas === 'object' ? settings.personas : {};
+  const targetIds = [...new Set((Array.isArray(ids) ? ids : []).map(v => String(v || '').trim()).filter(id => id && Object.prototype.hasOwnProperty.call(personas, id)))];
+  if (!targetIds.length) return { ok: true, removed: [], failed: [], cancelled: false };
 
   const native = api || await nativeApi();
-  if (native?.setUserAvatar) await native.setUserAvatar(avatarId, { toastPersonaNameChange: false });
-  const button = document.querySelector('#persona_delete_button');
-  if (button) {
-    button.click();
-    return true;
+  const currentId = String(currentNativeId(context, native) || '');
+  const defaultId = String(settings.default_persona ?? settings.defaultPersona ?? '');
+
+  if (!skipConfirm) {
+    const count = targetIds.length;
+    const previewNames = targetIds.slice(0, 5).map(id => String(personas[id] || id));
+    const namesSummary = previewNames.map(n => `「${escapeHtmlLite(n)}」`).join('、') + (count > 5 ? ` 等共 ${count} 份` : '');
+    const notices = [];
+    if (currentId && targetIds.includes(currentId)) notices.push('包含<b>当前正在使用</b>的人设（删后将自动切换至剩余人设）');
+    if (defaultId && targetIds.includes(defaultId)) notices.push('包含<b>全局默认</b>人设');
+    const warnHtml = notices.length ? `<br><small style="opacity:.86;">提示：${notices.join('；')}。</small>` : '';
+    const confirmed = await confirmNativePersonaDelete(
+      `批量删除人设（共 ${count} 份）`,
+      `确认彻底删除已选中的 ${namesSummary} 吗？<br>删除后无法恢复。${warnHtml}`,
+      `确认彻底删除已选中的 ${count} 份人设吗？删除后无法恢复。`,
+      context,
+    );
+    if (!confirmed) return { ok: false, removed: [], failed: [], cancelled: true };
   }
-  return false;
+
+  const inv = await fetchExistingAvatarFiles({ context });
+  const deletedIds = [];
+  const failedIds = [];
+  for (const avatarId of targetIds) {
+    const fileKey = avatarFileName(avatarId) || avatarId;
+    const avatarMissing = Boolean(inv.ok && inv.files instanceof Set && !inv.files.has(fileKey));
+    if (avatarMissing) {
+      deletedIds.push(avatarId);
+      continue;
+    }
+    const delRes = await deleteAvatarFileOnServer(avatarId, context);
+    if (delRes.ok) deletedIds.push(avatarId);
+    else failedIds.push(avatarId);
+  }
+
+  let removed = [];
+  if (deletedIds.length > 0) {
+    const purged = await purgeNativePersonaRecords(deletedIds, { context, api: native, emitEvents: true });
+    removed = Array.isArray(purged?.removed) ? purged.removed : deletedIds;
+  }
+  return { ok: removed.length > 0 || failedIds.length === 0, removed, failed: failedIds, cancelled: false };
 }
 
 /** Duplicate a persona through SillyTavern's public persona helpers. */
@@ -2545,6 +2598,6 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     renameNativeTransferLabels(true);
     renameNativePersonaHeader(true);
   };
-  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
+  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), deletePersonasBatch: async (ids = [], options = {}) => deleteNativePersonasBatch(ids, { ...options, context: context(), api: await loadNativeApi() }), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
 }
 export { nativeApi, normalizeBinding, normalizeChatMessages, worldNamesForContext };
