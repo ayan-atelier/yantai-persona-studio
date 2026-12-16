@@ -70,6 +70,26 @@ function writeDesktopLayout(value) {
 }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (value, n = 180) => { const s = String(value ?? '').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+export function clusterSameNamePersonas(personas) {
+  const list = Array.isArray(personas) ? personas : [];
+  const buckets = new Map();
+  for (let i = 0; i < list.length; i += 1) {
+    const p = list[i];
+    const normName = String(p?.name || '').trim().toLocaleLowerCase();
+    const key = normName ? `name:${normName}` : `empty:${String(p?.id || i)}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+    }
+    bucket.push(p);
+  }
+  const out = [];
+  for (const bucket of buckets.values()) {
+    for (const item of bucket) out.push(item);
+  }
+  return out;
+}
 function galleryFileName(url) {
   let raw = String(url || '').trim();
   if (!raw || /^(?:data|blob):/i.test(raw)) return '';
@@ -483,7 +503,19 @@ class App {
       target: data.target || s.target || {},
     };
     if (!this.state.suggestions?.length && !this.state.aiSessionFresh) this.state.suggestions = this.state.drafts[0]?.candidates || [];
-    if (this.root) this.render();
+    if (this.root) {
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const activeField = activeEl && this.root.contains?.(activeEl) ? String(activeEl.dataset?.field || '') : '';
+      const tab = this.state.activeTab || 'current';
+      if (
+        this._renderedTab === tab
+        && ((activeField === 'query' && tab === 'library') || (activeField === 'assetQuery' && tab === 'gallery'))
+        && this.patchSearchResults(activeField)
+      ) {
+        return this;
+      }
+      this.render();
+    }
     return this;
   }
   clearEditorDraftForPersona(id) {
@@ -548,6 +580,12 @@ class App {
   render() {
     if (!this.root) return;
     const tab = this.state.activeTab || 'current';
+    const keepScroll = this._renderedTab === tab && !this._resetListScrollOnNextRender;
+    this._resetListScrollOnNextRender = false;
+    const prevListScrollTop = keepScroll ? Number(this.root.querySelector?.('.ytps-persona-list')?.scrollTop || 0) : 0;
+    const prevGalleryScrollTop = keepScroll ? Number(this.root.querySelector?.('.ytps-gallery-grid')?.scrollTop || 0) : 0;
+    const drawerEl = keepScroll ? (this.findPersonaDrawer?.() || this.root.closest?.('#PersonaManagement, .drawer-content')) : null;
+    const prevDrawerScrollTop = keepScroll ? Number(drawerEl?.scrollTop || 0) : 0;
     const externalTools = this.discoverExternalPersonaTools();
     const extBarHtml = externalTools.length > 0
       ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn' + (tool.isActive ? ' is-active' : '') + '" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"' + (tool.isActive ? ' aria-pressed="true"' : '') + '><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
@@ -573,10 +611,24 @@ class App {
     // second branded header and a low-discoverability collapse arrow.
     this.root.innerHTML = desktopBarHtml + '<div class="ytps-tabs-shell' + (externalTools.length > 0 ? ' has-ext-tools' : '') + '"><nav class=\"ytps-tabs\">' + Object.keys(TABS).map(key => '<button class=\"ytps-tab ' + (tab === key ? 'is-active' : '') + '\" data-action=\"tab\" data-tab=\"' + key + '\"><i class=\"fa-solid ' + TABS[key].icon + '\"></i><span>' + TABS[key].label + '</span></button>').join('') + '</nav>' + extBarHtml + '</div>' +
       '<div class=\"ytps-body\">' + this.view() + '</div>' + resizeHandlesHtml;
+    this._renderedTab = tab;
     if (this.root.hidden !== !this.visible) this.root.hidden = !this.visible;
     this.applyDesktopLayout();
     this.syncDesktopBarState();
     this.syncDrawerListHeight(tab);
+    if (keepScroll) {
+      if (prevListScrollTop > 0) {
+        const listEl = this.root.querySelector?.('.ytps-persona-list');
+        if (listEl) listEl.scrollTop = prevListScrollTop;
+      }
+      if (prevGalleryScrollTop > 0) {
+        const gridEl = this.root.querySelector?.('.ytps-gallery-grid');
+        if (gridEl) gridEl.scrollTop = prevGalleryScrollTop;
+      }
+      if (prevDrawerScrollTop > 0 && drawerEl) {
+        drawerEl.scrollTop = prevDrawerScrollTop;
+      }
+    }
     if (tab === 'assistant') {
       requestAnimationFrame(() => {
         const history = this.root?.querySelector('.ytps-ai-history');
@@ -771,7 +823,7 @@ class App {
     const availableTagKeys = new Set(tagStats.map(item => item.name.toLocaleLowerCase()));
     const activeTags = normalizePersonaTagList(this.state.libraryTags).filter(name => availableTagKeys.has(name.toLocaleLowerCase()));
     const activeTagKeys = new Set(activeTags.map(name => name.toLocaleLowerCase()));
-    const list = this.state.personas.filter(p => {
+    const filtered = this.state.personas.filter(p => {
       const pTags = this.personaTagsFor(p);
       const pTagText = pTags.map(t => t.name).join(' ');
       if (q && !(p.name + ' ' + p.title + ' ' + p.description + ' ' + pTagText).toLowerCase().includes(q)) return false;
@@ -784,9 +836,10 @@ class App {
       }
       return true;
     }).slice().reverse();
+    const list = clusterSameNamePersonas(filtered);
     return { q, groups, selectedGroup, tagStats, activeTags, activeTagKeys, list };
   }
-  library() {
+  buildLibrarySections() {
     const { q, groups, selectedGroup, tagStats, activeTags, activeTagKeys, list } = this.filteredLibraryPersonas();
     const groupOptions = '<option value="all" ' + (selectedGroup === 'all' ? 'selected' : '') + '>全部</option>' + groups.map(group => '<option value="' + esc(group.id) + '" ' + (selectedGroup === String(group.id) ? 'selected' : '') + '>' + esc(group.name) + '</option>').join('');
     const selectedCustomGroup = selectedGroup !== 'all' && selectedGroup !== UNCATEGORIZED_GROUP ? groups.find(group => String(group.id) === selectedGroup) : null;
@@ -813,7 +866,13 @@ class App {
       : '';
     const emptyText = (activeTags.length || q) ? '没有符合当前筛选条件的人设。' : '这个分组里还没有人设。';
     const batchToggleBtn = '<button type="button" class="ytps-btn ytps-batch-toggle ' + (batchMode ? 'is-active' : '') + '" data-action="toggle-library-batch" title="' + (batchMode ? '退出批量整理' : '多选人设进行批量删除或批量移入分组') + '"><i class="fa-solid ' + (batchMode ? 'fa-check' : 'fa-list-check') + '"></i> ' + (batchMode ? '完成' : '批量') + '</button>';
-    return '<div class="ytps-toolbar"><input class="ytps-input" data-field="query" value="' + esc(this.state.query || '') + '" placeholder="搜索"><select class="ytps-input ytps-library-group" data-field="libraryGroup" aria-label="筛选人设分组">' + groupOptions + '</select>' + groupManage + '<span class="ytps-count">' + list.length + ' / ' + this.state.personas.length + '</span><button class="ytps-btn ytps-group-create" data-action="create-persona-group"><i class="fa-solid fa-folder-plus"></i> 新建分组</button>' + batchToggleBtn + '</div>' + batchBar + tagFilterBar + orphanBar + (list.length ? '<div class="ytps-persona-list">' + list.map(p => this.personaRow(p, activeTagKeys, { batchMode, batchSelected: selectedSet.has(String(p.id)) })).join('') + '</div>' : '<div class="ytps-empty">' + emptyText + '</div>');
+    const toolbarHtml = '<div class="ytps-toolbar"><input class="ytps-input" data-field="query" value="' + esc(this.state.query || '') + '" placeholder="搜索"><select class="ytps-input ytps-library-group" data-field="libraryGroup" aria-label="筛选人设分组">' + groupOptions + '</select>' + groupManage + '<span class="ytps-count">' + list.length + ' / ' + this.state.personas.length + '</span><button class="ytps-btn ytps-group-create" data-action="create-persona-group"><i class="fa-solid fa-folder-plus"></i> 新建分组</button>' + batchToggleBtn + '</div>';
+    const resultsHtml = batchBar + tagFilterBar + orphanBar + (list.length ? '<div class="ytps-persona-list">' + list.map(p => this.personaRow(p, activeTagKeys, { batchMode, batchSelected: selectedSet.has(String(p.id)) })).join('') + '</div>' : '<div class="ytps-empty">' + emptyText + '</div>');
+    return { list, totalCount: this.state.personas.length, toolbarHtml, resultsHtml };
+  }
+  library() {
+    const { toolbarHtml, resultsHtml } = this.buildLibrarySections();
+    return toolbarHtml + '<div class="ytps-library-results">' + resultsHtml + '</div>';
   }
   personaBindingLabel(p) {
     const bindings = this.state.bindings || {};
@@ -935,7 +994,7 @@ class App {
     const nativeEditButton = '<button class="ytps-btn ytps-quiet ytps-editor-native" data-action="open-native-edit" data-id="' + esc(id) + '"><i class="fa-solid fa-sliders"></i> 原生编辑</button>';
     return '<div class="ytps-editor"><div class="ytps-editor-layout"><button type="button" class="ytps-editor-avatar" data-action="editor-avatar-gallery" title="点击打开人设头像图库">' + image + '<span class="ytps-editor-avatar-hint"><i class="fa-solid fa-images"></i> 更换头像</span></button><div class="ytps-editor-fields"><div class="ytps-name-note-row"><label class="ytps-field ytps-name-field"><span class="ytps-name-label"><b>名称</b></span><input class="ytps-input" data-field="editorName" value="' + esc(draft.name) + '" placeholder="人设名称"></label><label class="ytps-field ytps-note-field"><span class="ytps-name-label"><span><b>备注</b> <small>显示在头像下面</small></span>' + saveButton + '</span><input class="ytps-input" data-field="editorNote" value="' + esc(draft.note) + '" placeholder="一句简短说明"></label></div><label class="ytps-field"><span>描述</span><textarea class="ytps-textarea" data-field="editorDescription" placeholder="这份人设会以什么身份进入故事？">' + esc(draft.description) + '</textarea></label>' + tagEditorField + lorebookField + '</div></div><section class="ytps-editor-section"><div class="ytps-section-title"><strong>常用归属</strong><span>选择后会沿用酒馆原生绑定</span>' + nativeEditButton + '</div><div class="ytps-choice-grid"><button class="ytps-choice ' + (currentScope === 'none' ? 'is-active' : '') + '" data-action="editor-unbind" data-id="' + esc(id) + '">未绑定</button>' + scopeButton('global', '默认') + scopeButton('card', '当前角色卡') + scopeButton('chat', '当前存档') + '</div></section><div class="ytps-editor-footer"><button class="ytps-btn ytps-quiet" data-action="export-persona" data-id="' + esc(id) + '"><i class="fa-solid fa-file-export"></i> 导出</button></div></div>';
   }
-  gallery() {
+  buildGallerySections() {
     const sheet = this.state.gallerySheet === 'cards' ? 'cards' : 'avatars';
     const custom = this.state.gallery || [];
     const all = sheet === 'cards' ? [...(this.state.nativeGallery || []), ...custom.filter(a => a.kind === 'card')] : custom.filter(a => a.kind !== 'card');
@@ -964,7 +1023,35 @@ class App {
         ? '点击任意图片下方的「设为头像」（或勾选图片后点「裁切并设为头像」）即可裁切更换；直接点左上角返回不会修改原头像。'
         : '点击图片即可选中；右上角可查看原图。图片只会进入图库，不会自动创建人设；应用时仍会走酒馆原生裁切。')
       : '角色卡图片单独放置，后续可与砚台书架的封面管理联动。';
-    return '<div class="ytps-gallery-back"><button class="ytps-btn ytps-quiet" data-action="gallery-back-editor"><i class="fa-solid fa-arrow-left"></i> ' + backLabel + '</button>' + topApplyBtn + '</div>' + sheetTabs + '<div class="ytps-toolbar"><input class="ytps-input" data-field="assetQuery" value="' + esc(this.state.assetQuery || '') + '" placeholder="搜索' + (sheet === 'avatars' ? '头像' : '角色卡') + '…"><button class="ytps-btn ytps-primary" data-action="import-assets"><i class="fa-solid fa-' + (sheet === 'avatars' ? 'images' : 'upload') + '"></i> ' + uploadLabel + '</button><span class="ytps-count">' + list.length + ' 项</span></div><div class="ytps-gallery-help"><i class="fa-solid fa-circle-info"></i><span>' + helpText + '</span></div>' + selectedBar + '<div class="ytps-dropzone" data-action="import-assets"><i class="fa-solid fa-cloud-arrow-up"></i><span>拖入' + (sheet === 'avatars' ? '头像图片' : 'PNG 角色卡或 JSON') + '</span></div>' + (list.length ? '<div class="ytps-gallery-grid ' + (sheet === 'cards' ? 'is-card-sheet' : 'is-avatar-sheet') + '">' + list.map(a => this.assetCard(a)).join('') + '</div>' : '<div class="ytps-empty">' + empty + '</div>');
+    const headerHtml = '<div class="ytps-gallery-back"><button class="ytps-btn ytps-quiet" data-action="gallery-back-editor"><i class="fa-solid fa-arrow-left"></i> ' + backLabel + '</button>' + topApplyBtn + '</div>' + sheetTabs + '<div class="ytps-toolbar"><input class="ytps-input" data-field="assetQuery" value="' + esc(this.state.assetQuery || '') + '" placeholder="搜索' + (sheet === 'avatars' ? '头像' : '角色卡') + '…"><button class="ytps-btn ytps-primary" data-action="import-assets"><i class="fa-solid fa-' + (sheet === 'avatars' ? 'images' : 'upload') + '"></i> ' + uploadLabel + '</button><span class="ytps-count">' + list.length + ' 项</span></div>';
+    const resultsHtml = '<div class="ytps-gallery-help"><i class="fa-solid fa-circle-info"></i><span>' + helpText + '</span></div>' + selectedBar + '<div class="ytps-dropzone" data-action="import-assets"><i class="fa-solid fa-cloud-arrow-up"></i><span>拖入' + (sheet === 'avatars' ? '头像图片' : 'PNG 角色卡或 JSON') + '</span></div>' + (list.length ? '<div class="ytps-gallery-grid ' + (sheet === 'cards' ? 'is-card-sheet' : 'is-avatar-sheet') + '">' + list.map(a => this.assetCard(a)).join('') + '</div>' : '<div class="ytps-empty">' + empty + '</div>');
+    return { list, headerHtml, resultsHtml };
+  }
+  gallery() {
+    const { headerHtml, resultsHtml } = this.buildGallerySections();
+    return headerHtml + '<div class="ytps-gallery-results">' + resultsHtml + '</div>';
+  }
+  patchSearchResults(field) {
+    if (!this.root) return false;
+    if (field === 'query' && this.state.activeTab === 'library') {
+      const box = this.root.querySelector?.('.ytps-library-results');
+      if (!box) return false;
+      const { list, totalCount, resultsHtml } = this.buildLibrarySections();
+      box.innerHTML = resultsHtml;
+      const countEl = this.root.querySelector?.('.ytps-toolbar .ytps-count');
+      if (countEl) countEl.textContent = list.length + ' / ' + totalCount;
+      return true;
+    }
+    if (field === 'assetQuery' && this.state.activeTab === 'gallery') {
+      const box = this.root.querySelector?.('.ytps-gallery-results');
+      if (!box) return false;
+      const { list, resultsHtml } = this.buildGallerySections();
+      box.innerHTML = resultsHtml;
+      const countEl = this.root.querySelector?.('.ytps-toolbar .ytps-count');
+      if (countEl) countEl.textContent = list.length + ' 项';
+      return true;
+    }
+    return false;
   }
   async importFiles(files) {
     if (!files?.length) return;
@@ -2342,8 +2429,9 @@ class App {
       return;
     }
     if (field !== 'query' && field !== 'assetQuery') return;
-    // Filtering replaces the list markup. Restore the active input and caret
-    // so a fast search does not lose focus after the first character.
+    // Patch ONLY the results container so the focused <input> stays mounted in DOM;
+    // destroying & recreating the input collapses mobile soft keyboards and breaks IME composition.
+    if (this.patchSearchResults(field)) return;
     const start = event.target.selectionStart;
     const end = event.target.selectionEnd;
     this.render();
@@ -2359,6 +2447,7 @@ class App {
     if (field === 'libraryGroup') {
       this.state.libraryGroup = String(value || 'all');
       this.state.ui = { ...(this.state.ui || {}), libraryGroup: this.state.libraryGroup };
+      this._resetListScrollOnNextRender = true;
       this.render();
       this.call('setLibraryGroup', this.state.libraryGroup).catch(() => {});
       return;
