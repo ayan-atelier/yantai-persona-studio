@@ -248,7 +248,8 @@
 .ytps-asset { position:relative; min-width:0; border:1px solid var(--ytps-line); border-radius:var(--ytps-radius); overflow:hidden; background:color-mix(in srgb, var(--ytps-panel) 60%, transparent); transition:border-color .15s ease, transform .15s ease; }
 .ytps-asset:hover { border-color:var(--ytps-accent); transform:translateY(-1px); }
 .ytps-asset.is-selected { border:2px solid var(--ytps-accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--ytps-accent) 20%, transparent); }
-.ytps-asset-thumb { height:160px; display:grid; place-items:center; background:color-mix(in srgb, var(--ytps-accent) 11%, transparent); color:var(--ytps-accent); font-size:24px; cursor:zoom-in; }
+.ytps-asset-thumb { position:relative; width:100%; height:160px; overflow:hidden; display:grid; place-items:center; background:color-mix(in srgb, var(--ytps-accent) 11%, transparent); color:var(--ytps-accent); font-size:24px; cursor:zoom-in; }
+#yt-persona-native-workspace .ytps-asset-thumb img { position:absolute; inset:0; width:100% !important; height:100% !important; max-width:none !important; max-height:none !important; object-fit:cover !important; object-position:center !important; display:block !important; }
 .ytps-gallery-grid.is-card-sheet .ytps-asset-thumb { height:175px; }
 .ytps-asset-meta { padding:7px 8px 8px; min-width:0; max-width:100%; overflow:hidden; box-sizing:border-box; }
 .ytps-asset-name-row { display:flex; align-items:center; gap:4px; min-width:0; max-width:100%; }
@@ -1269,4 +1270,40 @@
   #PersonaManagement[data-ytps-desktop-layout] .ytps-ai-shell {
     grid-template-columns:1fr;
   }
+}
+
+/* =========================================================================
+ * v1.2.21 人设档案「同名合辑（主人设封面文件夹）」
+ * ========================================================================= */
+#yt-persona-native-workspace .ytps-fold-toggle { flex:0 0 auto; white-space:nowrap; }
+#yt-persona-native-workspace .ytps-fold-toggle.is-active { border-color:var(--ytps-accent); background:color-mix(in srgb, var(--ytps-accent) 13%, transparent); color:var(--ytps-text); }
+.ytps-variant-folder { display:flex; flex-direction:column; gap:0; min-width:0; }
+.ytps-variant-folder.is-expanded > .ytps-persona-row.is-variant-folder { border-bottom-left-radius:0; border-bottom-right-radius:0; border-bottom-color:color-mix(in srgb, var(--ytps-accent) 34%, var(--ytps-line)); }
+.ytps-variant-count-pill { border:1px solid color-mix(in srgb, var(--ytps-accent) 44%, var(--ytps-line)); background:color-mix(in srgb, var(--ytps-accent) 13%, transparent); color:var(--ytps-text); font-weight:600; }
+.ytps-folder-branches-preview { margin-top:4px; font-size:10.5px; color:var(--ytps-em); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.86; }
+.ytps-folder-actions { display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:6px; }
+#yt-persona-native-workspace .ytps-folder-expand-btn { min-height:28px; padding:3px 9px; font-size:11px; white-space:nowrap; border-color:color-mix(in srgb, var(--ytps-accent) 42%, var(--ytps-line)); background:color-mix(in srgb, var(--ytps-accent) 9%, transparent); }
+#yt-persona-native-workspace .ytps-folder-expand-btn.is-open { background:color-mix(in srgb, var(--ytps-accent) 18%, transparent); color:var(--ytps-text); }
+.ytps-variant-drawer { border:1px solid color-mix(in srgb, var(--ytps-accent) 34%, var(--ytps-line)); border-top:none; border-bottom-left-radius:var(--ytps-radius); border-bottom-right-radius:var(--ytps-radius); padding:8px; background:color-mix(in srgb, var(--ytps-panel) 54%, transparent); display:flex; flex-direction:column; gap:6px; }
+.ytps-variant-item { display:flex; align-items:center; gap:8px; padding:7px 8px; border:1px solid var(--ytps-line); border-radius:8px; background:color-mix(in srgb, var(--ytps-bg) 72%, transparent); min-width:0; }
+.ytps-variant-item.is-current { border-color:var(--ytps-accent); background:color-mix(in srgb, var(--ytps-accent) 10%, var(--ytps-bg)); }
+#yt-persona-native-workspace .ytps-variant-avatar { position:relative; flex:0 0 38px; width:38px !important; min-width:38px !important; height:38px !important; min-height:38px !important; padding:0 !important; margin:0; border-radius:8px; overflow:hidden; border:1px solid var(--ytps-line); background:color-mix(in srgb, var(--ytps-accent) 10%, transparent); color:var(--ytps-accent); display:grid; place-items:center; cursor:pointer; }
+#yt-persona-native-workspace .ytps-variant-avatar img { position:absolute; inset:0; width:100% !important; height:100% !important; object-fit:cover !important; display:block !important; }
+.ytps-variant-info { flex:1 1 auto; min-width:0; cursor:pointer; display:flex; flex-direction:column; gap:2px; }
+.ytps-variant-head { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; }
+.ytps-variant-head b { font-size:12px; color:var(--ytps-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.ytps-variant-cover-chip { border:1px solid color-mix(in srgb, var(--ytps-accent) 44%, var(--ytps-line)); background:color-mix(in srgb, var(--ytps-accent) 12%, transparent); }
+.ytps-variant-sub { font-size:10.5px; color:var(--ytps-accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ytps-variant-desc { margin:0; font-size:11px; line-height:1.4; color:var(--ytps-em); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ytps-variant-ops { flex:0 0 auto; display:flex; flex-direction:column; align-items:flex-end; gap:5px; }
+#yt-persona-native-workspace .ytps-variant-mini-btn { min-height:26px; padding:2px 8px; font-size:10.5px; white-space:nowrap; }
+.ytps-variant-tools { display:inline-flex; align-items:center; gap:3px; }
+#yt-persona-native-workspace .ytps-variant-icon-btn { width:26px !important; min-width:26px !important; height:26px !important; min-height:26px !important; padding:0 !important; font-size:11px; }
+.ytps-variant-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; padding-top:4px; border-top:1px dashed var(--ytps-line); }
+#yt-persona-native-workspace .ytps-variant-add-btn { min-height:28px; padding:3px 9px; font-size:11px; }
+.ytps-variant-hint { font-size:10.5px; color:var(--ytps-em); opacity:.82; }
+@media (max-width: 640px) {
+  .ytps-variant-item { flex-wrap:wrap; align-items:flex-start; }
+  .ytps-variant-ops { width:100%; flex-direction:row; align-items:center; justify-content:space-between; padding-top:4px; border-top:1px dashed color-mix(in srgb, var(--ytps-line) 65%, transparent); }
+  .ytps-folder-actions { flex-direction:row; align-items:center; justify-content:space-between; width:100%; }
 }

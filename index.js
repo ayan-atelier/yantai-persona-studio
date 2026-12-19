@@ -4,11 +4,11 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.20';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.21';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.18';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.21';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.20';
+import * as uiModule from './ui.js?v=1.2.21';
 import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.16';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
@@ -2226,9 +2226,66 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         return res;
       },
       async copyPersona(id) {
-        await adapter.duplicatePersona(id);
+        const newId = await adapter.duplicatePersona(id);
         await new Promise(resolve => setTimeout(resolve, 300));
         await refresh();
+        return newId;
+      },
+      async createVariantPersona(sourceId) {
+        const cleanSrc = String(sourceId || '').trim();
+        if (!cleanSrc) return '';
+        const newId = await adapter.duplicatePersona(cleanSrc);
+        if (typeof newId === 'string' && newId) {
+          state.personaMeta = state.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {};
+          const srcMeta = state.personaMeta[cleanSrc] && typeof state.personaMeta[cleanSrc] === 'object'
+            ? state.personaMeta[cleanSrc]
+            : null;
+          if (srcMeta) {
+            const inherited = {};
+            if (srcMeta.groupId) inherited.groupId = srcMeta.groupId;
+            if (Array.isArray(srcMeta.tags) && srcMeta.tags.length) inherited.tags = [...srcMeta.tags];
+            if (Object.keys(inherited).length) {
+              state.personaMeta[newId] = { ...(state.personaMeta[newId] || {}), ...inherited };
+              await save();
+            }
+          }
+          await new Promise(resolve => setTimeout(resolve, 260));
+          await refresh();
+          if (app) {
+            app.state.activeTab = 'editor';
+            app.state.creatingPersona = false;
+            app.state.editingPersonaId = newId;
+            app.state.editorDraft = null;
+            app.setLocalUi?.({ tab: 'editor', editingPersonaId: newId });
+            app.render?.();
+          }
+          return newId;
+        }
+        await new Promise(resolve => setTimeout(resolve, 260));
+        await refresh();
+        return '';
+      },
+      async setVariantCover(personaId, memberIds = []) {
+        const targetId = String(personaId || '').trim();
+        if (!targetId) return false;
+        state.personaMeta = state.personaMeta && typeof state.personaMeta === 'object' ? state.personaMeta : {};
+        const groupIds = new Set(
+          (Array.isArray(memberIds) ? memberIds : []).map(v => String(v || '').trim()).filter(Boolean),
+        );
+        groupIds.add(targetId);
+        for (const id of groupIds) {
+          const cur = state.personaMeta[id] && typeof state.personaMeta[id] === 'object' ? state.personaMeta[id] : {};
+          if (id === targetId) {
+            state.personaMeta[id] = { ...cur, variantCover: true };
+          } else if (cur.variantCover) {
+            const { variantCover: _vc, ...rest } = cur;
+            if (Object.keys(rest).length) state.personaMeta[id] = rest;
+            else delete state.personaMeta[id];
+          }
+        }
+        await save();
+        await refresh();
+        return true;
       },
       async deletePersona(id) {
         // Native adapter delegates to SillyTavern's confirmation dialog and

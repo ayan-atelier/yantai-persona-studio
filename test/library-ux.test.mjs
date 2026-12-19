@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
-import { clusterSameNamePersonas, createApp } from '../ui.js';
+import { clusterSameNamePersonas, createApp, groupSameNamePersonas } from '../ui.js';
 
 function createMiniDomEnv() {
   const makeNode = (tagName = 'div', attrs = {}) => {
@@ -245,4 +246,115 @@ test('v1.2.20 人设档案分组/多选重绘保留滚动位置，搜索输入�
     globalThis.window = prevWin;
     globalThis.requestAnimationFrame = prevRaf;
   }
+});
+
+test('v1.2.21 同名合辑（主人设封面文件夹）折叠、封面优先级、搜索角色名自动展开与头像库防溢出样式校验', async () => {
+  // 1) 纯分组与封面优先级：variantCover > isCurrent > isDefault > 无角色卡绑定通用原版 > 最新
+  const personas = [
+    { id: 'u1', name: '小鱼', title: '适配·陆沉', description: '陆沉线设定', connections: [{ type: 'character', id: 'luchen.png' }] },
+    { id: 'u2', name: '小鱼', title: '通用原版', description: '通用母版设定', connections: [] },
+    { id: 'u3', name: '小鱼', title: '适配·周之逸', description: '周之逸线设定', isCurrent: true, connections: [{ type: 'character', id: 'zhou.png' }] },
+    { id: 'o1', name: '独立人设', title: '单份', description: '只有一个版本' },
+  ];
+
+  // 无显式封面时优先选当前激活的 u3
+  const autoGrouped = groupSameNamePersonas(personas, {});
+  assert.equal(autoGrouped.length, 2);
+  assert.equal(autoGrouped[0].isFolder, true);
+  assert.equal(autoGrouped[0].cover.id, 'u3');
+  assert.equal(autoGrouped[0].variants.length, 3);
+  assert.equal(autoGrouped[1].isFolder, false);
+
+  // 指定 variantCover = u2 后封面切到 u2，且当前激活的 u3 紧排其后
+  const pinnedGrouped = groupSameNamePersonas(personas, { u2: { variantCover: true } });
+  assert.equal(pinnedGrouped[0].cover.id, 'u2');
+  assert.deepEqual(pinnedGrouped[0].variants.map(v => v.id), ['u2', 'u3', 'u1']);
+
+  // 无当前激活也无封面时优先选无单卡绑定的通用原版 u2
+  const baseOnly = personas.map(p => ({ ...p, isCurrent: false }));
+  const baseGrouped = groupSameNamePersonas(baseOnly, {});
+  assert.equal(baseGrouped[0].cover.id, 'u2');
+
+  // 2) UI 渲染：默认折叠为 1 张封面卡，点击展开分支抽屉，搜绑定角色名自动展开，切平铺/批量全展开
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const { doc } = createMiniDomEnv();
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844, addEventListener() {}, removeEventListener() {} };
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    let coverSetCall = null;
+    let variantCreatedFrom = '';
+    const app = createApp({
+      actions: {
+        setVariantCover: async (id, members) => { coverSetCall = { id, members }; },
+        createVariantPersona: async id => { variantCreatedFrom = id; },
+      },
+    });
+    app.mount();
+    app.state.activeTab = 'library';
+    app.state.libraryFoldSameName = true;
+    app.localUi = { ...(app.localUi || {}), tab: 'library', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: true };
+    app.update({
+      personas,
+      nativeGallery: [
+        { id: 'native-card-luchen.png', avatarId: 'luchen.png', name: '陆沉' },
+        { id: 'native-card-zhou.png', avatarId: 'zhou.png', name: '周之逸' },
+      ],
+      personaMeta: { u2: { variantCover: true } },
+    });
+
+    const fireAction = async dataset => {
+      const btn = doc.createElement('button');
+      btn.dataset = { ...dataset };
+      app.root.appendChild(btn);
+      await app.onClick({
+        target: { closest: () => btn },
+        preventDefault() {},
+        stopPropagation() {},
+      });
+    };
+
+    // 默认折叠：显示「3 个版本」合辑卡且尚未展开抽屉
+    assert.match(app.root.innerHTML, /3 个版本/);
+    assert.match(app.root.innerHTML, /data-action="toggle-library-fold"/);
+    assert.doesNotMatch(app.root.innerHTML, /class="ytps-variant-drawer"/);
+
+    // 点击展开合辑文件夹 -> 出现分支抽屉与新建分支按钮
+    await fireAction({ action: 'toggle-variant-folder', folderKey: 'name:小鱼' });
+    assert.match(app.root.innerHTML, /class="ytps-variant-drawer"/);
+    assert.match(app.root.innerHTML, /适配·陆沉/);
+    assert.match(app.root.innerHTML, /已绑定：陆沉/);
+
+    // 点击设为封面与衍生分支均正确派发 action
+    await fireAction({ action: 'set-variant-cover', id: 'u1', members: 'u2,u3,u1' });
+    assert.equal(coverSetCall?.id, 'u1');
+    assert.deepEqual(coverSetCall?.members, ['u2', 'u3', 'u1']);
+
+    await fireAction({ action: 'create-variant', id: 'u2' });
+    assert.equal(variantCreatedFrom, 'u2');
+
+    // 收起文件夹后，搜索绑定角色名「陆沉」能精准搜到对应分支
+    await fireAction({ action: 'toggle-variant-folder', folderKey: 'name:小鱼' });
+    app.state.query = '陆沉';
+    const { list: searchHits } = app.filteredLibraryPersonas();
+    assert.deepEqual(searchHits.map(p => p.id), ['u1']);
+
+    // 切换平铺后不再渲染合辑文件夹
+    app.state.query = '';
+    await fireAction({ action: 'toggle-library-fold' });
+    assert.equal(app.state.libraryFoldSameName, false);
+    assert.doesNotMatch(app.root.innerHTML, /class="ytps-variant-folder/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+
+  // 3) 校验头像库预览框 CSS 修复防溢出与 object-fit:cover 铺满
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(cssText, /\.ytps-asset-thumb\s*\{[^}]*position:relative;[^}]*overflow:hidden;/);
+  assert.match(cssText, /\.ytps-asset-thumb img\s*\{[^}]*position:absolute;\s*inset:0;[^}]*object-fit:cover !important;/);
 });

@@ -1905,7 +1905,7 @@ export async function duplicateNativePersona(id, context = getStContext(), api =
   await emitNativeEvent(context, 'PERSONA_CREATED', { avatarId: newAvatarId, name: personaName, description: descriptor.description || '', title: descriptor.title || '', duplicatedFromAvatarId: avatarId });
   const toast = globalThis.toastr?.success;
   if (typeof toast === 'function') toast.call(globalThis.toastr, `人设“${personaName}”已成功复制`, '砚台 · 人设馆');
-  return true;
+  return newAvatarId;
 }
 
 /**

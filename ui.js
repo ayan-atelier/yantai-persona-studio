@@ -1,5 +1,5 @@
 import { ASSISTANT_VIBE_CHIPS, BUILTIN_PERSONA_TEMPLATES, extractJsonPreview, inferCandidateName, normalizeCustomTemplates, normalizeVibeChips, resolvePersonaTemplate } from './ai.js?v=1.2.16';
-import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.16';
+import { PERSONA_TAG_PALETTE, contrastTagTextColor, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.21';
 
 const TABS = {
   current: { label: '当前', icon: 'fa-house' },
@@ -28,12 +28,13 @@ const NATIVE_PERSONA_CONTROL_IDS = new Set([
 ]);
 function uiStorage() { try { return globalThis.sessionStorage || globalThis.localStorage; } catch (_) { return null; } }
 function readLocalUi() {
-  const fallback = { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [] };
+  const fallback = { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: true };
   try {
     const raw = uiStorage()?.getItem(LOCAL_UI_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
     const merged = { ...fallback, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
     merged.libraryTags = normalizePersonaTagList(merged.libraryTags);
+    merged.libraryFoldSameName = merged.libraryFoldSameName !== false;
     return merged;
   } catch (_) { return fallback; }
 }
@@ -90,6 +91,62 @@ export function clusterSameNamePersonas(personas) {
   }
   return out;
 }
+export function groupSameNamePersonas(personas, personaMeta = {}) {
+  const list = Array.isArray(personas) ? personas : [];
+  const metaMap = personaMeta && typeof personaMeta === 'object' ? personaMeta : {};
+  const buckets = new Map();
+  for (let i = 0; i < list.length; i += 1) {
+    const p = list[i];
+    const normName = String(p?.name || '').trim().toLocaleLowerCase();
+    const key = normName ? `name:${normName}` : `empty:${String(p?.id || i)}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+    }
+    bucket.push(p);
+  }
+  const hasLocks = p => {
+    const conns = Array.isArray(p?.connections || p?.raw?.connections) ? (p.connections || p.raw.connections) : [];
+    return conns.length > 0;
+  };
+  const out = [];
+  for (const [key, bucket] of buckets.entries()) {
+    if (bucket.length <= 1) {
+      const single = bucket[0];
+      out.push({
+        key,
+        name: String(single?.name || ''),
+        cover: single,
+        variants: bucket,
+        isFolder: false,
+        hasCurrent: Boolean(single?.isCurrent),
+      });
+      continue;
+    }
+    const cover = bucket.find(p => Boolean(metaMap[String(p?.id || '')]?.variantCover))
+      || bucket.find(p => Boolean(p?.isCurrent))
+      || bucket.find(p => Boolean(p?.isDefault))
+      || bucket.find(p => !hasLocks(p))
+      || bucket[0];
+    const ordered = [cover];
+    for (const item of bucket) {
+      if (item !== cover && item?.isCurrent) ordered.push(item);
+    }
+    for (const item of bucket) {
+      if (item !== cover && !item?.isCurrent) ordered.push(item);
+    }
+    out.push({
+      key,
+      name: String(cover?.name || ''),
+      cover,
+      variants: ordered,
+      isFolder: true,
+      hasCurrent: ordered.some(v => Boolean(v?.isCurrent)),
+    });
+  }
+  return out;
+}
 function galleryFileName(url) {
   let raw = String(url || '').trim();
   if (!raw || /^(?:data|blob):/i.test(raw)) return '';
@@ -127,7 +184,8 @@ class App {
     this._desktopDrag = null;
     this._desktopResize = null;
     this._desktopCleanups = [];
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this._expandedVariantFolders = new Set();
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: this.localUi.libraryFoldSameName !== false, personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   getDesktopViewport() {
     const win = globalThis.window || globalThis;
@@ -826,7 +884,8 @@ class App {
     const filtered = this.state.personas.filter(p => {
       const pTags = this.personaTagsFor(p);
       const pTagText = pTags.map(t => t.name).join(' ');
-      if (q && !(p.name + ' ' + p.title + ' ' + p.description + ' ' + pTagText).toLowerCase().includes(q)) return false;
+      const bindingText = q ? this.personaBindingLabel(p) : '';
+      if (q && !(p.name + ' ' + p.title + ' ' + p.description + ' ' + pTagText + ' ' + bindingText).toLowerCase().includes(q)) return false;
       if (selectedGroup !== 'all' && this.personaGroupId(p) !== selectedGroup) return false;
       if (activeTagKeys.size > 0) {
         const pTagSet = new Set(pTags.map(t => t.name.toLocaleLowerCase()));
@@ -865,9 +924,21 @@ class App {
       ? '<div class="ytps-orphan-bar" role="status"><span><i class="fa-solid fa-triangle-exclamation"></i> 检测到 <b>' + orphanCount + '</b> 份原头像小图已删除的残留人设（可点右侧垃圾桶删除、进编辑补传新头像，或一键清理）</span><button class="ytps-btn ytps-danger" data-action="purge-orphan-personas"><i class="fa-solid fa-trash-can"></i> 一键清理残留</button></div>'
       : '';
     const emptyText = (activeTags.length || q) ? '没有符合当前筛选条件的人设。' : '这个分组里还没有人设。';
+    const foldedGroups = groupSameNamePersonas(list, this.state.personaMeta);
+    const hasDuplicateNames = foldedGroups.some(g => g.isFolder);
+    const foldWanted = this.state.libraryFoldSameName !== false;
+    const foldActive = !batchMode && foldWanted && hasDuplicateNames;
+    const foldToggleBtn = hasDuplicateNames
+      ? '<button type="button" class="ytps-btn ytps-fold-toggle ' + (foldWanted && !batchMode ? 'is-active' : '') + '" data-action="toggle-library-fold" title="' + (foldWanted ? '当前按同名合辑折叠，点击切换为全部平铺' : '当前全部平铺，点击按同名折叠为主封面文件夹') + '"><i class="fa-solid ' + (foldWanted ? 'fa-layer-group' : 'fa-bars') + '"></i> ' + (foldWanted ? '合辑' : '平铺') + '</button>'
+      : '';
     const batchToggleBtn = '<button type="button" class="ytps-btn ytps-batch-toggle ' + (batchMode ? 'is-active' : '') + '" data-action="toggle-library-batch" title="' + (batchMode ? '退出批量整理' : '多选人设进行批量删除或批量移入分组') + '"><i class="fa-solid ' + (batchMode ? 'fa-check' : 'fa-list-check') + '"></i> ' + (batchMode ? '完成' : '批量') + '</button>';
-    const toolbarHtml = '<div class="ytps-toolbar"><input class="ytps-input" data-field="query" value="' + esc(this.state.query || '') + '" placeholder="搜索"><select class="ytps-input ytps-library-group" data-field="libraryGroup" aria-label="筛选人设分组">' + groupOptions + '</select>' + groupManage + '<span class="ytps-count">' + list.length + ' / ' + this.state.personas.length + '</span><button class="ytps-btn ytps-group-create" data-action="create-persona-group"><i class="fa-solid fa-folder-plus"></i> 新建分组</button>' + batchToggleBtn + '</div>';
-    const resultsHtml = batchBar + tagFilterBar + orphanBar + (list.length ? '<div class="ytps-persona-list">' + list.map(p => this.personaRow(p, activeTagKeys, { batchMode, batchSelected: selectedSet.has(String(p.id)) })).join('') + '</div>' : '<div class="ytps-empty">' + emptyText + '</div>');
+    const toolbarHtml = '<div class="ytps-toolbar"><input class="ytps-input" data-field="query" value="' + esc(this.state.query || '') + '" placeholder="搜索" title="支持按人设名、备注、描述、标签或绑定角色名搜索"><select class="ytps-input ytps-library-group" data-field="libraryGroup" aria-label="筛选人设分组">' + groupOptions + '</select>' + groupManage + '<span class="ytps-count">' + list.length + ' / ' + this.state.personas.length + '</span><button class="ytps-btn ytps-group-create" data-action="create-persona-group"><i class="fa-solid fa-folder-plus"></i> 新建分组</button>' + foldToggleBtn + batchToggleBtn + '</div>';
+    const listHtml = foldActive
+      ? foldedGroups.map(group => (group.isFolder
+        ? this.personaVariantFolder(group, activeTagKeys, { forceExpand: Boolean(q || activeTags.length), selectedGroup })
+        : this.personaRow(group.cover, activeTagKeys, { batchMode, batchSelected: selectedSet.has(String(group.cover.id)) }))).join('')
+      : list.map(p => this.personaRow(p, activeTagKeys, { batchMode, batchSelected: selectedSet.has(String(p.id)) })).join('');
+    const resultsHtml = batchBar + tagFilterBar + orphanBar + (list.length ? '<div class="ytps-persona-list">' + listHtml + '</div>' : '<div class="ytps-empty">' + emptyText + '</div>');
     return { list, totalCount: this.state.personas.length, toolbarHtml, resultsHtml };
   }
   library() {
@@ -926,6 +997,98 @@ class App {
       ? '<div class="ytps-row-batch-col"><button type="button" class="ytps-batch-check ' + (batchSelected ? 'is-checked' : '') + '" data-action="batch-toggle-persona" data-id="' + esc(p.id) + '" aria-pressed="' + (batchSelected ? 'true' : 'false') + '" aria-label="' + (batchSelected ? '取消选中' : '选中') + esc(p.name) + '"><i class="fa-solid fa-check"></i></button></div>'
       : '<div class="ytps-row-actions"><label class="ytps-persona-group"><select data-field="personaGroup" data-id="' + esc(p.id) + '" aria-label="移动' + esc(p.name) + '到分组">' + groupOptions + '</select></label><div class="ytps-row-tools"><button class="ytps-icon-btn" data-action="edit-persona" data-id="' + esc(p.id) + '" title="编辑人设"><i class="fa-solid fa-pen"></i></button><button class="ytps-icon-btn" data-action="copy-persona" data-id="' + esc(p.id) + '" title="复制人设"><i class="fa-solid fa-copy"></i></button><button class="ytps-icon-btn ytps-danger" data-action="delete-persona" data-id="' + esc(p.id) + '" title="删除人设"><i class="fa-solid fa-trash"></i></button></div></div>';
     return '<article class="ytps-persona-row ' + (p.isCurrent ? 'is-current' : '') + (p.avatarMissing ? ' is-orphan' : '') + (batchMode ? ' is-batch-mode' : '') + (batchSelected ? ' is-batch-selected' : '') + '"><div class="ytps-row-avatar" data-action="' + mainAction + '" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="' + mainTitle + '">' + avatarHtml + '<span class="ytps-image-fade"></span></div><div class="ytps-row-main" data-action="' + mainAction + '" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="' + mainTitle + '"><div class="ytps-row-title"><strong>' + esc(p.name) + '</strong><span class="ytps-binding-inline">（' + esc(binding) + '）</span>' + (p.isDefault ? '<span class="ytps-chip">默认</span>' : '') + warnChip + '</div><div class="ytps-row-meta"><small>' + esc(note) + '</small><div class="ytps-row-primary">' + useAction + '</div></div><p>' + esc(short(p.description || '暂无描述', 800)) + '</p>' + tagsHtml + '</div>' + rightColHtml + '</article>';
+  }
+  personaVariantFolder(group, activeTagKeys = null, { forceExpand = false, selectedGroup = 'all' } = {}) {
+    const cover = group.cover;
+    const variants = group.variants || [];
+    const folderKey = group.key;
+    const expanded = Boolean(forceExpand || this._expandedVariantFolders?.has(folderKey));
+    const activeVariant = variants.find(v => v.isCurrent) || null;
+    const coverFallback = galleryFallbackUrl(cover.avatarRef, 'persona');
+    const coverAvatarHtml = cover.avatarRef && !cover.avatarMissing
+      ? '<img src="' + esc(cover.avatarRef) + '"' + (coverFallback ? ' data-fallback-src="' + esc(coverFallback) + '"' : '') + ' alt="">'
+      : '<i class="fa-solid fa-user"></i>';
+    const memberIdsAttr = variants.map(v => String(v.id || '')).filter(Boolean).join(',');
+    const activeHint = activeVariant
+      ? '<span class="ytps-current-state" role="status" title="当前正在使用此合辑中的分支">' + esc(activeVariant.id === cover.id ? '当前' : ('当前 · ' + short(activeVariant.title || '分支', 10))) + '</span>'
+      : '<button type="button" class="ytps-btn ytps-primary" data-action="use" data-id="' + esc(cover.id) + '">用封面版</button>';
+    const branchPreviewText = variants
+      .map(v => (v.title || '通用原版') + (this.personaBindingLabel(v) !== '未绑定' ? ' · ' + this.personaBindingLabel(v) : ''))
+      .slice(0, 4)
+      .join(' / ');
+    const coverNote = cover.title || '主人设封面';
+    const coverTags = this.personaTagsFor(cover);
+    const tagsHtml = coverTags.length
+      ? '<div class="ytps-row-tags" role="list" aria-label="人设标签">' + coverTags.map(tag => this.renderTagPill(tag, { active: Boolean(activeTagKeys?.has?.(tag.name.toLocaleLowerCase())) })).join('') + '</div>'
+      : '';
+    const toggleLabel = expanded ? '收起版本' : ('展开 ' + variants.length + ' 版');
+    const rightHtml = '<div class="ytps-row-actions ytps-folder-actions">'
+      + '<button type="button" class="ytps-btn ytps-folder-expand-btn ' + (expanded ? 'is-open' : '') + '" data-action="toggle-variant-folder" data-folder-key="' + esc(folderKey) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '"><i class="fa-solid fa-chevron-' + (expanded ? 'up' : 'down') + '"></i> ' + esc(toggleLabel) + '</button>'
+      + '<div class="ytps-row-tools">'
+      + '<button type="button" class="ytps-icon-btn" data-action="create-variant" data-id="' + esc(cover.id) + '" title="从主人设衍生新分支版本"><i class="fa-solid fa-code-branch"></i></button>'
+      + '<button type="button" class="ytps-icon-btn" data-action="preview-persona" data-id="' + esc(cover.id) + '" title="完整浏览封面人设"><i class="fa-solid fa-expand"></i></button>'
+      + '<button type="button" class="ytps-icon-btn" data-action="edit-persona" data-id="' + esc(cover.id) + '" title="编辑封面人设"><i class="fa-solid fa-pen"></i></button>'
+      + '</div></div>';
+
+    let drawerHtml = '';
+    if (expanded) {
+      const itemsHtml = variants.map(v => {
+        const isCover = String(v.id) === String(cover.id);
+        const vBinding = this.personaBindingLabel(v);
+        const vNote = v.title || (isCover ? '通用原版 / 封面' : '未写备注');
+        const vGroupName = selectedGroup === 'all' ? this.personaGroupName(v) : '';
+        const vFallback = galleryFallbackUrl(v.avatarRef, 'persona');
+        const vAvatar = v.avatarRef && !v.avatarMissing
+          ? '<img src="' + esc(v.avatarRef) + '"' + (vFallback ? ' data-fallback-src="' + esc(vFallback) + '"' : '') + ' alt="">'
+          : '<i class="fa-solid fa-user"></i>';
+        const vUseBtn = v.isCurrent
+          ? '<span class="ytps-current-state" role="status">当前</span>'
+          : '<button type="button" class="ytps-btn ytps-primary ytps-variant-mini-btn" data-action="use" data-id="' + esc(v.id) + '">设为当前</button>';
+        const coverPinBtn = isCover
+          ? ''
+          : '<button type="button" class="ytps-icon-btn ytps-variant-icon-btn" data-action="set-variant-cover" data-id="' + esc(v.id) + '" data-members="' + esc(memberIdsAttr) + '" title="设为合辑封面"><i class="fa-solid fa-thumbtack"></i></button>';
+        return '<div class="ytps-variant-item ' + (v.isCurrent ? 'is-current' : '') + (isCover ? ' is-cover' : '') + '">'
+          + '<button type="button" class="ytps-variant-avatar" data-action="preview-persona" data-id="' + esc(v.id) + '" title="点击浏览此分支完整档案">' + vAvatar + '</button>'
+          + '<div class="ytps-variant-info" data-action="preview-persona" data-id="' + esc(v.id) + '" role="button" tabindex="0">'
+          + '<div class="ytps-variant-head"><b>' + esc(vNote) + '</b>'
+          + (isCover ? '<span class="ytps-chip ytps-variant-cover-chip">封面</span>' : '')
+          + (v.isDefault ? '<span class="ytps-chip">默认</span>' : '')
+          + (vGroupName && vGroupName !== '默认' ? '<span class="ytps-chip">' + esc(vGroupName) + '</span>' : '')
+          + '</div>'
+          + '<div class="ytps-variant-sub">' + esc(vBinding) + '</div>'
+          + '<p class="ytps-variant-desc">' + esc(short(v.description || '暂无描述', 110)) + '</p>'
+          + '</div>'
+          + '<div class="ytps-variant-ops">'
+          + vUseBtn
+          + '<div class="ytps-variant-tools">'
+          + coverPinBtn
+          + '<button type="button" class="ytps-icon-btn ytps-variant-icon-btn" data-action="edit-persona" data-id="' + esc(v.id) + '" title="编辑此分支"><i class="fa-solid fa-pen"></i></button>'
+          + '<button type="button" class="ytps-icon-btn ytps-variant-icon-btn" data-action="create-variant" data-id="' + esc(v.id) + '" title="基于此分支衍生新版本"><i class="fa-solid fa-code-branch"></i></button>'
+          + '<button type="button" class="ytps-icon-btn ytps-variant-icon-btn ytps-danger" data-action="delete-persona" data-id="' + esc(v.id) + '" title="删除此分支"><i class="fa-solid fa-trash"></i></button>'
+          + '</div></div></div>';
+      }).join('');
+      drawerHtml = '<div class="ytps-variant-drawer" role="region" aria-label="' + esc(group.name) + ' 分支版本列表">'
+        + itemsHtml
+        + '<div class="ytps-variant-foot">'
+        + '<button type="button" class="ytps-btn ytps-variant-add-btn" data-action="create-variant" data-id="' + esc(cover.id) + '"><i class="fa-solid fa-plus"></i> 从封面新建分支版本</button>'
+        + '<span class="ytps-variant-hint">各分支均为独立原生人设，可分别绑定不同角色卡</span>'
+        + '</div></div>';
+    }
+
+    return '<div class="ytps-variant-folder ' + (expanded ? 'is-expanded' : '') + '">'
+      + '<article class="ytps-persona-row is-variant-folder ' + (group.hasCurrent ? 'is-current' : '') + (expanded ? ' is-expanded' : '') + '">'
+      + '<div class="ytps-row-avatar" data-action="toggle-variant-folder" data-folder-key="' + esc(folderKey) + '" role="button" tabindex="0" title="点击展开/收起同名分支版本">' + coverAvatarHtml + '<span class="ytps-image-fade"></span></div>'
+      + '<div class="ytps-row-main" data-action="toggle-variant-folder" data-folder-key="' + esc(folderKey) + '" role="button" tabindex="0" title="点击展开/收起此人设的 ' + variants.length + ' 个分支版本">'
+      + '<div class="ytps-row-title"><strong>' + esc(cover.name) + '</strong><span class="ytps-chip ytps-variant-count-pill">' + variants.length + ' 个版本</span>' + (cover.isDefault ? '<span class="ytps-chip">默认</span>' : '') + '</div>'
+      + '<div class="ytps-row-meta"><small>' + esc(coverNote) + '</small><div class="ytps-row-primary">' + activeHint + '</div></div>'
+      + '<p>' + esc(short(cover.description || branchPreviewText || '暂无描述', 240)) + '</p>'
+      + '<div class="ytps-folder-branches-preview">' + esc(short(branchPreviewText, 90)) + '</div>'
+      + tagsHtml
+      + '</div>'
+      + rightHtml
+      + '</article>'
+      + drawerHtml
+      + '</div>';
   }
   editorPersona() {
     if (this.state.activeTab === 'create' || this.state.creatingPersona) return {};
@@ -1620,6 +1783,48 @@ class App {
       const name = globalThis.prompt?.('新建分组', '未命名分组');
       if (!String(name || '').trim()) return;
       try { await this.call('createPersonaGroup', name); } catch (error) { this.options.report?.(error.message || String(error), 'error'); }
+      return;
+    }
+    if (action === 'toggle-library-fold') {
+      const nextFold = !(this.state.libraryFoldSameName !== false);
+      this.state.libraryFoldSameName = nextFold;
+      if (nextFold && this.state.libraryBatchMode) {
+        this.state.libraryBatchMode = false;
+        this.state.librarySelectedIds = [];
+      }
+      this.setLocalUi({ libraryFoldSameName: nextFold });
+      this.render();
+      return;
+    }
+    if (action === 'toggle-variant-folder') {
+      const folderKey = String(el.dataset.folderKey || '').trim();
+      if (!folderKey) return;
+      if (!this._expandedVariantFolders) this._expandedVariantFolders = new Set();
+      if (this._expandedVariantFolders.has(folderKey)) this._expandedVariantFolders.delete(folderKey);
+      else this._expandedVariantFolders.add(folderKey);
+      this.render();
+      return;
+    }
+    if (action === 'set-variant-cover') {
+      const targetId = String(el.dataset.id || '').trim();
+      const memberIds = String(el.dataset.members || '').split(',').map(v => v.trim()).filter(Boolean);
+      if (!targetId) return;
+      try {
+        await this.call('setVariantCover', targetId, memberIds);
+        this.options.report?.('已将该版本设为主人设合辑封面。', 'success');
+      } catch (error) {
+        this.options.report?.(error.message || String(error), 'error');
+      }
+      return;
+    }
+    if (action === 'create-variant') {
+      const sourceId = String(el.dataset.id || '').trim();
+      if (!sourceId) return;
+      try {
+        await this.call('createVariantPersona', sourceId);
+      } catch (error) {
+        this.options.report?.(error.message || String(error), 'error');
+      }
       return;
     }
     if (action === 'toggle-library-batch') {
@@ -2536,6 +2741,14 @@ class App {
       event.stopPropagation();
       this.closePersonaPreview();
       return;
+    }
+    const folderTrigger = event.target?.closest?.('[data-action="toggle-variant-folder"]');
+    if (folderTrigger && (event.key === 'Enter' || event.key === ' ') && !event.isComposing) {
+      if (event.target === folderTrigger) {
+        event.preventDefault();
+        folderTrigger.click();
+        return;
+      }
     }
     const previewTrigger = event.target?.closest?.('[data-action="preview-persona"]');
     if (previewTrigger && (event.key === 'Enter' || event.key === ' ') && !event.isComposing) {
