@@ -4,11 +4,11 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.22';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.23';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.21';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.23';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.22';
+import * as uiModule from './ui.js?v=1.2.23';
 import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.16';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
@@ -2180,6 +2180,19 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
         return created;
       },
       async choosePersonaLorebook(id) { return adapter.choosePersonaLorebook?.(id) || { cancelled: true }; },
+      async openPersonaLorebook(bookName) {
+        const cleanBook = String(bookName || '').trim();
+        if (!cleanBook) {
+          report('这份人设尚未绑定世界书，请先在编辑页选择绑定。', 'info');
+          return { ok: false, reason: 'empty' };
+        }
+        const res = await adapter.openPersonaLorebook?.(cleanBook);
+        if (!res?.ok) {
+          report(`未能打开人设世界书「${cleanBook}」，请确认该世界书仍存在于世界书列表中。`, 'warning');
+          return res || { ok: false };
+        }
+        return res;
+      },
       async duplicatePersona(id) { const ok = await adapter.duplicatePersona?.(id); if (ok) await refresh(); return ok; },
       async setBinding(scope, mode, personaId = null) {
         const run = async () => {

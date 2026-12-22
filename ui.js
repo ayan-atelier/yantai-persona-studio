@@ -748,6 +748,10 @@ class App {
     const curTagsHtml = curTags.length
       ? '<div class="ytps-row-tags ytps-current-tags" role="list" aria-label="人设标签">' + curTags.map(tag => this.renderTagPill(tag, { staticPill: true })).join('') + '</div>'
       : '';
+    const curLorebook = String(p.lorebook || '').trim();
+    const curLorebookHtml = curLorebook
+      ? '<div class="ytps-current-lorebook-row"><button type="button" class="ytps-lorebook-jump-pill" data-action="open-lorebook" data-book="' + esc(curLorebook) + '" title="一键跳转到此人设绑定的世界书"><i class="fa-solid fa-earth-asia" aria-hidden="true"></i><span>世界书：' + esc(curLorebook) + '</span><i class="fa-solid fa-arrow-up-right-from-square ytps-lorebook-jump-arrow" aria-hidden="true"></i></button></div>'
+      : '';
     const canPreviewCurrent = Boolean(p?.id);
     const previewTriggerAttrs = canPreviewCurrent
       ? ' data-action="preview-persona" data-id="' + esc(p.id) + '" role="button" tabindex="0" title="全屏完整浏览这份人设"'
@@ -755,7 +759,7 @@ class App {
     const expandBtnHtml = canPreviewCurrent
       ? '<button type="button" class="ytps-icon-btn ytps-current-expand-btn" data-action="preview-persona" data-id="' + esc(p.id) + '" title="全屏完整浏览这份人设" aria-label="全屏浏览"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>'
       : '';
-    return '<div class="ytps-current"><div class="ytps-current-avatar' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '>' + (displayAvatarRef ? '<img src="' + esc(displayAvatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-current-head"><div class="ytps-current-title-wrap' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + extVersionBadgeHtml + '</div><h2>' + esc(name) + '</h2></div>' + expandBtnHtml + '</div>' + curTagsHtml + '<div class="ytps-current-desc" tabindex="0" aria-label="当前人设设定全文">' + esc(desc) + '</div></div></div>' +
+    return '<div class="ytps-current"><div class="ytps-current-avatar' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '>' + (displayAvatarRef ? '<img src="' + esc(displayAvatarRef) + '"' + (curFallback ? ' data-fallback-src="' + esc(curFallback) + '"' : '') + ' alt="">' : '<i class="fa-solid fa-user"></i>') + '<span class="ytps-image-fade"></span></div><div class="ytps-current-copy"><div class="ytps-current-head"><div class="ytps-current-title-wrap' + (canPreviewCurrent ? ' is-clickable' : '') + '"' + previewTriggerAttrs + '><div class="ytps-kicker">当前生效 · ' + esc(this.sourceLabel(this.state.current?.scope)) + extVersionBadgeHtml + '</div><h2>' + esc(name) + '</h2></div>' + expandBtnHtml + '</div>' + curTagsHtml + curLorebookHtml + '<div class="ytps-current-desc" tabindex="0" aria-label="当前人设设定全文">' + esc(desc) + '</div></div></div>' +
       '<div class="ytps-section-title ytps-binding-head"><strong>绑定到：</strong><button type="button" class="ytps-btn ytps-quiet ytps-sync-chat-btn" data-action="sync-chat-persona" title="已开聊时：将当前人设名与头像同步到本对话所有历史用户发言；停在开场白第 0 楼时：按新人设名刷新开场白里的 {{user}}（保留当前开场白分支）"><i class="fa-solid fa-rotate" aria-hidden="true"></i> 同步到本对话</button></div>' +
       '<div class="ytps-binding-grid" role="group" aria-label="绑定到">' + rows.map(([scope, label]) => { const active = this.state.current?.scope === scope; return '<button class="ytps-choice ' + (active ? 'is-active' : '') + '" data-action="bind-current" data-scope="' + scope + '" data-mode="' + (active ? 'none' : 'bind') + '" aria-pressed="' + active + '" title="' + (active ? '再次点击解除绑定' : '绑定到' + label) + '">' + label + (active ? ' <i class="fa-solid fa-link" aria-hidden="true"></i>' : '') + '</button>'; }).join('') + '</div>';
   }
@@ -1166,7 +1170,11 @@ class App {
     }
     const currentScope = this.personaScope(id);
     const scopeButton = (scope, label) => '<button class="ytps-choice ' + (currentScope === scope ? 'is-active' : '') + '" data-action="editor-bind" data-scope="' + scope + '" data-id="' + esc(id) + '">' + label + '</button>';
-    const lorebookField = '<div class="ytps-field ytps-lorebook-field"><span>绑定人设世界书 <small>可留空</small></span><div class="ytps-lorebook-picker"><input class="ytps-input" data-field="editorLorebook" value="' + esc(draft.lorebook) + '" placeholder="未选择" readonly><button class="ytps-btn" data-action="choose-lorebook" data-id="' + esc(id) + '" type="button"><i class="fa-solid fa-book-open"></i> 选择</button></div></div>';
+    const draftLorebook = String(draft.lorebook || '').trim();
+    const openLorebookBtn = draftLorebook
+      ? '<button class="ytps-btn ytps-quiet ytps-lorebook-open-btn" data-action="open-lorebook" data-book="' + esc(draftLorebook) + '" type="button" title="一键跳转到这本世界书"><i class="fa-solid fa-earth-asia"></i> 查看</button>'
+      : '';
+    const lorebookField = '<div class="ytps-field ytps-lorebook-field"><span>绑定人设世界书 <small>可留空</small></span><div class="ytps-lorebook-picker"><input class="ytps-input" data-field="editorLorebook" value="' + esc(draft.lorebook) + '" placeholder="未选择" readonly><button class="ytps-btn" data-action="choose-lorebook" data-id="' + esc(id) + '" type="button"><i class="fa-solid fa-book-open"></i> 选择</button>' + openLorebookBtn + '</div></div>';
     const saveButton = '<button class="ytps-btn ytps-primary ytps-editor-save" data-action="save-editor" data-id="' + esc(id) + '"><i class="fa-solid fa-check"></i> 保存修改</button>';
     const nativeEditButton = '<button class="ytps-btn ytps-quiet ytps-editor-native" data-action="open-native-edit" data-id="' + esc(id) + '"><i class="fa-solid fa-sliders"></i> 原生编辑</button>';
     return '<div class="ytps-editor"><div class="ytps-editor-layout"><button type="button" class="ytps-editor-avatar" data-action="editor-avatar-gallery" title="点击打开人设头像图库">' + image + '<span class="ytps-editor-avatar-hint"><i class="fa-solid fa-images"></i> 更换头像</span></button><div class="ytps-editor-fields"><div class="ytps-name-note-row"><label class="ytps-field ytps-name-field"><span class="ytps-name-label"><b>名称</b></span><input class="ytps-input" data-field="editorName" value="' + esc(draft.name) + '" placeholder="人设名称"></label><label class="ytps-field ytps-note-field"><span class="ytps-name-label"><span><b>备注</b> <small>显示在头像下面</small></span>' + saveButton + '</span><input class="ytps-input" data-field="editorNote" value="' + esc(draft.note) + '" placeholder="一句简短说明"></label></div><label class="ytps-field"><span>描述</span><textarea class="ytps-textarea" data-field="editorDescription" placeholder="这份人设会以什么身份进入故事？">' + esc(draft.description) + '</textarea></label>' + tagEditorField + lorebookField + '</div></div><section class="ytps-editor-section"><div class="ytps-section-title"><strong>常用归属</strong><span>选择后会沿用酒馆原生绑定</span>' + nativeEditButton + '</div><div class="ytps-choice-grid"><button class="ytps-choice ' + (currentScope === 'none' ? 'is-active' : '') + '" data-action="editor-unbind" data-id="' + esc(id) + '">未绑定</button>' + scopeButton('global', '默认') + scopeButton('card', '当前角色卡') + scopeButton('chat', '当前存档') + '</div></section><div class="ytps-editor-footer"><button class="ytps-btn ytps-quiet" data-action="export-persona" data-id="' + esc(id) + '"><i class="fa-solid fa-file-export"></i> 导出</button></div></div>';
@@ -1289,7 +1297,7 @@ class App {
       ? '<div class="ytps-row-tags ytps-preview-tags" role="list" aria-label="人设标签">' + tags.map(tag => this.renderTagPill(tag, { staticPill: true })).join('') + '</div>'
       : '';
     const lorebookHtml = lorebook
-      ? '<div class="ytps-preview-meta-pill"><i class="fa-solid fa-book-open"></i><span>世界书：' + esc(lorebook) + '</span></div>'
+      ? '<button type="button" class="ytps-preview-meta-pill is-clickable" data-action="open-lorebook" data-book="' + esc(lorebook) + '" title="点击一键打开这本世界书"><i class="fa-solid fa-earth-asia" aria-hidden="true"></i><span>世界书：' + esc(lorebook) + '</span><i class="fa-solid fa-arrow-up-right-from-square ytps-lorebook-jump-arrow" aria-hidden="true"></i></button>'
       : '';
     const useBtnHtml = p.isCurrent
       ? '<span class="ytps-current-state" role="status">当前生效中</span>'
@@ -2059,6 +2067,13 @@ class App {
     if (action === 'editor-use') { await this.call('usePersona', el.dataset.id); this.state.activeTab = 'editor'; this.render(); return; }
     if (action === 'editor-bind') { await this.call('setBinding', el.dataset.scope, 'bind', el.dataset.id); this.render(); return; }
     if (action === 'editor-unbind') { for (const scope of ['chat', 'card', 'global']) await this.call('setBinding', scope, 'none', null); this.render(); return; }
+    if (action === 'open-lorebook') {
+      const bookName = String(el.dataset.book || '').trim();
+      if (!bookName) return;
+      this.closePersonaPreview();
+      await this.call('openPersonaLorebook', bookName);
+      return;
+    }
     if (action === 'choose-lorebook') {
       const id = el.dataset.id || this.editorPersona()?.id;
       const result = await this.call('choosePersonaLorebook', id);

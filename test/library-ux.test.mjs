@@ -427,3 +427,90 @@ test('v1.2.22 移动端编辑人设防闪屏：聚焦编辑输入框时跳过后
   assert.doesNotMatch(cssText, /\.ytps-editor-avatar-hint\s*\{[^}]*backdrop-filter:/);
   assert.doesNotMatch(cssText, /\.ytps-editor-avatar-ambient\s*\{[^}]*translateZ\(0\)/);
 });
+
+test('v1.2.23 一键跳转人设绑定世界书：当前人设卡/编辑页/预览弹窗均展示跳转入口，优先走伴侣桥接并兜底酒馆原生世界书', async () => {
+  const { openPersonaLorebook } = await import('../adapter.js');
+  const { doc, win } = createMiniDomEnv();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    const openedBooks = [];
+    const personas = [
+      { id: 'u1', name: '小砚', title: '测试人设', description: '一段人设描述', lorebook: '小砚专属世界书', isCurrent: true, createdAt: 1000 },
+    ];
+    const app = createApp({
+      version: '1.2.23',
+      adapter: { findNativePersonaPanel: () => doc.querySelector('#persona-management-block') },
+      actions: {
+        openPersonaLorebook: async bookName => {
+          openedBooks.push(bookName);
+          return { ok: true };
+        },
+      },
+      getState: () => ({ state: { ui: { tab: 'current' } }, current: { persona: personas[0], scope: 'card' }, target: {} }),
+    });
+    app.open();
+    app.update({
+      state: { ui: { tab: 'current' }, personaMeta: {} },
+      personas,
+      current: { personaId: 'u1', persona: personas[0], scope: 'card' },
+      bindings: { card: 'u1' },
+    });
+
+    // 1) 当前人设页签渲染跳转胶囊按钮并可点击触发 openPersonaLorebook
+    assert.match(app.root.innerHTML, /data-action="open-lorebook"/);
+    assert.match(app.root.innerHTML, /data-book="小砚专属世界书"/);
+    const jumpBtn = doc.createElement('button');
+    jumpBtn.dataset = { action: 'open-lorebook', book: '小砚专属世界书' };
+    app.root.appendChild(jumpBtn);
+    await app.onClick({ target: { closest: () => jumpBtn }, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(openedBooks, ['小砚专属世界书']);
+
+    // 2) 编辑页绑定世界书栏同时展示「选择」与「查看」直达按钮
+    app.setLocalUi({ tab: 'editor', editingPersonaId: 'u1' });
+    app.state.activeTab = 'editor';
+    app.state.editingPersonaId = 'u1';
+    app.render();
+    assert.match(app.root.innerHTML, /data-action="choose-lorebook"/);
+    assert.match(app.root.innerHTML, /ytps-lorebook-open-btn/);
+
+    // 3) adapter.openPersonaLorebook 优先走 SillyTavern 伴侣桥接
+    const mateOpened = [];
+    const mockRootWithMate = {
+      [Symbol.for('yantai.control.registry.v1')]: {
+        modules: new Map([
+          ['st-mate', {
+            getStatus: () => ({ enabled: true }),
+            openWorldBook: name => mateOpened.push(name),
+          }],
+        ]),
+      },
+    };
+    const rMate = await openPersonaLorebook('小砚专属世界书', { root: mockRootWithMate, doc });
+    assert.equal(rMate.ok, true);
+    assert.equal(rMate.target, 'st-mate');
+    assert.deepEqual(mateOpened, ['小砚专属世界书']);
+
+    // 4) 无伴侣或伴侣关闭时兜底酒馆官方 openWorldInfoEditor
+    const nativeOpened = [];
+    const rNative = await openPersonaLorebook('小砚专属世界书', {
+      root: {},
+      doc,
+      worldInfoLoader: async () => ({
+        openWorldInfoEditor: name => nativeOpened.push(name),
+      }),
+    });
+    assert.equal(rNative.ok, true);
+    assert.equal(rNative.target, 'native-api');
+    assert.deepEqual(nativeOpened, ['小砚专属世界书']);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});

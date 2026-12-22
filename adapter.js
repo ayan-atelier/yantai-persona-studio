@@ -1949,6 +1949,76 @@ export async function choosePersonaLorebook(id, context = getStContext(), api = 
   await updateNativePersona(avatarId, { lorebook }, context, api || await nativeApi());
   return { cancelled: false, lorebook };
 }
+
+/**
+ * 一键打开人设绑定的世界书：
+ * 1. 若已启用 SillyTavern 伴侣并暴露 `openWorldBook(bookName)` 桥接接口，直接展开伴侣世界书工作台并定位到该书（关闭伴侣世界书接管时伴侣内部也会自动兜底原生抽屉）；
+ * 2. 否则直接调用酒馆官方 `openWorldInfoEditor(bookName)`（与原生人设页小地球按钮行为完全一致），不可用时再兜底点击原生 `#WI-SP-button` 并切换 `#world_editor_select`。
+ */
+export async function openPersonaLorebook(
+  bookName,
+  {
+    root = globalThis,
+    doc = globalThis.document,
+    worldInfoLoader = null,
+  } = {},
+) {
+  const cleanBook = String(bookName || '').trim();
+  if (!cleanBook) return { ok: false, reason: 'empty', bookName: '' };
+
+  try {
+    const reg = root?.[Symbol.for('yantai.control.registry.v1')];
+    const stMateHandle = reg?.modules instanceof Map ? reg.modules.get('st-mate') : null;
+    const stMateStatus = typeof stMateHandle?.getStatus === 'function' ? stMateHandle.getStatus() : null;
+    const stMateActive = stMateHandle && (stMateStatus ? stMateStatus.enabled !== false : true);
+    if (stMateActive && typeof stMateHandle.openWorldBook === 'function') {
+      stMateHandle.openWorldBook(cleanBook);
+      return { ok: true, target: 'st-mate', bookName: cleanBook };
+    }
+    const stMateRuntime = root?.[Symbol.for('st.mate.runtime.v1')];
+    if (stMateRuntime && typeof stMateRuntime.openWorldBook === 'function' && (!stMateStatus || stMateStatus.enabled !== false)) {
+      stMateRuntime.openWorldBook(cleanBook);
+      return { ok: true, target: 'st-mate', bookName: cleanBook };
+    }
+  } catch {
+    // fall through to native SillyTavern world editor
+  }
+
+  try {
+    const worldInfo = typeof worldInfoLoader === 'function'
+      ? await worldInfoLoader()
+      : await import('/scripts/world-info.js').catch(() => ({}));
+    if (typeof worldInfo?.openWorldInfoEditor === 'function') {
+      await worldInfo.openWorldInfoEditor(cleanBook);
+      return { ok: true, target: 'native-api', bookName: cleanBook };
+    }
+  } catch {
+    // fall through to DOM drawer fallback
+  }
+
+  if (doc) {
+    const wiDrawer = doc.getElementById?.('WorldInfo');
+    const wiToggle = doc.querySelector?.('#WI-SP-button > .drawer-toggle') || doc.getElementById?.('WI-SP-button');
+    if (wiDrawer && !wiDrawer.classList?.contains?.('openDrawer') && typeof wiToggle?.click === 'function') {
+      wiToggle.click();
+    } else if (!wiDrawer && typeof wiToggle?.click === 'function') {
+      wiToggle.click();
+    }
+    const selectEl = doc.getElementById?.('world_editor_select');
+    if (selectEl) {
+      const opts = Array.from(selectEl.options || []);
+      const hit = opts.find(o => String(o?.textContent || '').trim() === cleanBook || String(o?.value || '').trim() === cleanBook);
+      if (hit) {
+        selectEl.value = hit.value;
+        if (typeof root?.Event === 'function') {
+          selectEl.dispatchEvent?.(new root.Event('change', { bubbles: true }));
+        }
+        return { ok: true, target: 'native-dom', bookName: cleanBook };
+      }
+    }
+  }
+  return { ok: false, reason: 'unavailable', bookName: cleanBook };
+}
 /**
  * 将当前生效人设一键同步到当前对话：
  * 1. 若尚停留在单人角色卡开场白第 0 楼（尚无任何用户发言），经二次确认后按角色卡原始开场白模板
@@ -2598,6 +2668,6 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     renameNativeTransferLabels(true);
     renameNativePersonaHeader(true);
   };
-  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), deletePersonasBatch: async (ids = [], options = {}) => deleteNativePersonasBatch(ids, { ...options, context: context(), api: await loadNativeApi() }), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
+  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), openPersonaLorebook: async bookName => openPersonaLorebook(bookName), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), deletePersonasBatch: async (ids = [], options = {}) => deleteNativePersonasBatch(ids, { ...options, context: context(), api: await loadNativeApi() }), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
 }
 export { nativeApi, normalizeBinding, normalizeChatMessages, worldNamesForContext };

@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.22",
+  "latest": "1.2.23",
   "releases": [
+    {
+      "version": "1.2.23",
+      "branch": "v1.2.23",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "新增「一键跳转人设绑定世界书」入口：在「当前人设」卡片、人设「编辑」页绑定世界书栏，以及全屏档案预览弹窗中，只要该人设绑定了专属世界书，即可直接点击带地球图标的跳转按钮一键直达对应世界书（已启用 SillyTavern 伴侣时直达伴侣世界书工作台，纯原生环境自动调用酒馆原生世界书编辑器打开并选中该书），无需再切回原生人设面板翻找。"
+    },
     {
       "version": "1.2.22",
       "branch": "v1.2.22",
