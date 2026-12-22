@@ -563,13 +563,27 @@ class App {
     if (!this.state.suggestions?.length && !this.state.aiSessionFresh) this.state.suggestions = this.state.drafts[0]?.candidates || [];
     if (this.root) {
       const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      const activeField = activeEl && this.root.contains?.(activeEl) ? String(activeEl.dataset?.field || '') : '';
+      const activeInRoot = Boolean(activeEl && this.root.contains?.(activeEl));
+      const activeField = activeInRoot ? String(activeEl.dataset?.field || '') : '';
       const tab = this.state.activeTab || 'current';
       if (
         this._renderedTab === tab
         && ((activeField === 'query' && tab === 'library') || (activeField === 'assetQuery' && tab === 'gallery'))
         && this.patchSearchResults(activeField)
       ) {
+        return this;
+      }
+      // 后台刷新（外部人设扩展事件、头像列表变动或焦点恢复）绝不销毁正在编辑的表单输入框，
+      // 彻底防止手机端编辑人设描述时整块重绘导致闪屏、滚位回跳或软键盘中断。
+      const isLiveTextEdit = Boolean(
+        activeInRoot
+        && this._renderedTab === tab
+        && (
+          ['editorName', 'editorNote', 'editorDescription', 'editorLorebook', 'editorTagInput', 'tplDraftName', 'tplDraftGuide', 'tplDraftSkeleton', 'aiPrompt', 'renamingAssetDraft'].includes(activeField)
+          || ((tab === 'editor' || tab === 'create') && ['INPUT', 'TEXTAREA'].includes(String(activeEl?.tagName || '').toUpperCase()))
+        ),
+      );
+      if (isLiveTextEdit) {
         return this;
       }
       this.render();

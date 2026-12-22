@@ -358,3 +358,72 @@ test('v1.2.21 同名合辑（主人设封面文件夹）折叠、封面优先级
   assert.match(cssText, /\.ytps-asset-thumb\s*\{[^}]*position:relative;[^}]*overflow:hidden;/);
   assert.match(cssText, /\.ytps-asset-thumb img\s*\{[^}]*position:absolute;\s*inset:0;[^}]*object-fit:cover !important;/);
 });
+
+test('v1.2.22 移动端编辑人设防闪屏：聚焦编辑输入框时跳过后台全量重绘，且头像区移除 backdrop-filter/translateZ(0) 并启用绘制隔离', () => {
+  const { doc, win } = createMiniDomEnv();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    const personas = [
+      { id: 'u1', name: '{{user}}', title: '测试备注', description: '原始描述', createdAt: 1000 },
+    ];
+    const app = createApp({
+      version: '1.2.22',
+      adapter: { findNativePersonaPanel: () => doc.querySelector('#persona-management-block') },
+      actions: {},
+      getState: () => ({ state: { ui: { tab: 'editor', editingPersonaId: 'u1' } }, current: {}, target: {} }),
+    });
+    app.setLocalUi({ tab: 'editor', editingPersonaId: 'u1' });
+    app.open();
+    app.update({
+      state: { ui: { tab: 'editor', editingPersonaId: 'u1' }, personaMeta: {} },
+      personas,
+      current: { personaId: 'u1' },
+      bindings: {},
+    });
+
+    const descEl = doc.createElement('textarea');
+    descEl.dataset = { field: 'editorDescription' };
+    app.root.appendChild(descEl);
+    doc.activeElement = descEl;
+
+    const rendersBefore = app.root._renderCount || 0;
+    // 模拟后台事件（第三方人设扩展 / focus 恢复）触发 update()
+    app.update({
+      state: { ui: { tab: 'editor', editingPersonaId: 'u1' }, personaMeta: {} },
+      personas: [
+        { id: 'u1', name: '{{user}}', title: '外部同步备注', description: '原始描述', createdAt: 1000 },
+      ],
+      current: { personaId: 'u1' },
+      bindings: {},
+    });
+    assert.equal(app.root._renderCount || 0, rendersBefore, '编辑描述聚焦期间后台 update 绝不能触发 innerHTML 重建');
+    assert.equal(doc.activeElement, descEl, '焦点应牢牢停留在编辑框内不丢键盘');
+
+    // 移出焦点后后台 update 恢复正常刷新
+    doc.activeElement = null;
+    app.update({
+      state: { ui: { tab: 'editor', editingPersonaId: 'u1' }, personaMeta: {} },
+      personas: [
+        { id: 'u1', name: '{{user}}', title: '外部同步备注', description: '原始描述', createdAt: 1000 },
+      ],
+      current: { personaId: 'u1' },
+      bindings: {},
+    });
+    assert.equal(app.root._renderCount || 0, rendersBefore + 1, '失焦后后台 update 应正常刷新视图');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(cssText, /\.ytps-editor-avatar\s*\{[^}]*isolation:isolate;\s*contain:paint;/);
+  assert.doesNotMatch(cssText, /\.ytps-editor-avatar-hint\s*\{[^}]*backdrop-filter:/);
+  assert.doesNotMatch(cssText, /\.ytps-editor-avatar-ambient\s*\{[^}]*translateZ\(0\)/);
+});

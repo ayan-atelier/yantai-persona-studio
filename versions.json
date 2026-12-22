@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.21",
+  "latest": "1.2.22",
   "releases": [
+    {
+      "version": "1.2.22",
+      "branch": "v1.2.22",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复手机端编辑人设描述时表单区域偶发一闪一闪的问题：①【移动端编辑页头图隔离防闪白】移除头像胶囊按钮的 backdrop-filter 与强制 translateZ(0) 重合成层，改为轻量模糊并加上 isolation: isolate / contain: paint 绘制隔离，彻底消除安卓浏览器在叠加 3D 桌宠或虚线手账美化时紧邻输入框的瓦片闪白；②【编辑态后台刷新防重绘护盾】当焦点位于人设名称/备注/描述/标签等输入框时，自动拦截后台事件或第三方人设扩展触发的全量重绘，保住光标、滚位与手机软键盘不闪跳。"
+    },
     {
       "version": "1.2.21",
       "branch": "v1.2.21",
