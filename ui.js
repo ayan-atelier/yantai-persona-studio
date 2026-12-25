@@ -28,15 +28,26 @@ const NATIVE_PERSONA_CONTROL_IDS = new Set([
 ]);
 function uiStorage() { try { return globalThis.sessionStorage || globalThis.localStorage; } catch (_) { return null; } }
 function readLocalUi() {
-  const fallback = { tab: 'current', gallerySheet: 'avatars', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: true };
+  const fallback = { tab: 'current', gallerySheet: 'avatars', galleryThumbFit: 'smart', selectedAssetId: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: true };
   try {
     const raw = uiStorage()?.getItem(LOCAL_UI_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
     const merged = { ...fallback, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
     merged.libraryTags = normalizePersonaTagList(merged.libraryTags);
     merged.libraryFoldSameName = merged.libraryFoldSameName !== false;
+    merged.galleryThumbFit = merged.galleryThumbFit === 'contain' ? 'contain' : 'smart';
     return merged;
   } catch (_) { return fallback; }
+}
+export function classifyGalleryThumbOrientation(width, height) {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  if (w <= 0 || h <= 0) return 'portrait';
+  const ratio = w / h;
+  if (ratio < 0.65) return 'tall';
+  if (ratio <= 0.92) return 'portrait';
+  if (ratio <= 1.15) return 'square';
+  return 'landscape';
 }
 function writeLocalUi(value) {
   try { uiStorage()?.setItem(LOCAL_UI_STORAGE_KEY, JSON.stringify(value)); } catch (_) { /* private mode or quota */ }
@@ -185,7 +196,7 @@ class App {
     this._desktopResize = null;
     this._desktopCleanups = [];
     this._expandedVariantFolders = new Set();
-    this.state = { activeTab: 'current', gallerySheet: 'avatars', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: this.localUi.libraryFoldSameName !== false, personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
+    this.state = { activeTab: 'current', gallerySheet: 'avatars', galleryThumbFit: this.localUi.galleryThumbFit === 'contain' ? 'contain' : 'smart', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: this.localUi.libraryFoldSameName !== false, personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   getDesktopViewport() {
     const win = globalThis.window || globalThis;
@@ -488,6 +499,9 @@ class App {
         image.dataset.ytpsFallbackTried = '1';
         image.src = fallback;
       }, true);
+      this.root.addEventListener('load', event => {
+        this.applyGalleryThumbOrientation(event.target);
+      }, true);
       this.root.addEventListener('dragover', event => { const z = event.target.closest('.ytps-dropzone'); if (z) { event.preventDefault(); event.stopPropagation(); z.classList.add('is-dragging'); } });
       this.root.addEventListener('dragleave', event => { const z = event.target.closest('.ytps-dropzone'); if (z) { event.stopPropagation(); z.classList.remove('is-dragging'); } });
       this.root.addEventListener('drop', event => { const z = event.target.closest('.ytps-dropzone'); if (!z) return; event.preventDefault(); event.stopPropagation(); z.classList.remove('is-dragging'); this.importFiles(event.dataTransfer?.files); });
@@ -534,6 +548,7 @@ class App {
       ...this.state, ...data, ...s,
       activeTab: local.tab || 'current',
       gallerySheet: local.gallerySheet === 'cards' ? 'cards' : 'avatars',
+      galleryThumbFit: local.galleryThumbFit === 'contain' ? 'contain' : 'smart',
       selectedAssetId: local.selectedAssetId || '',
       editingPersonaId,
       libraryGroup: local.libraryGroup || 'all',
@@ -688,6 +703,9 @@ class App {
     this.applyDesktopLayout();
     this.syncDesktopBarState();
     this.syncDrawerListHeight(tab);
+    if (tab === 'gallery') {
+      this.syncGalleryThumbOrientations();
+    }
     if (keepScroll) {
       if (prevListScrollTop > 0) {
         const listEl = this.root.querySelector?.('.ytps-persona-list');
@@ -1208,9 +1226,47 @@ class App {
         ? '点击任意图片下方的「设为头像」（或勾选图片后点「裁切并设为头像」）即可裁切更换；直接点左上角返回不会修改原头像。'
         : '点击图片即可选中；右上角可查看原图。图片只会进入图库，不会自动创建人设；应用时仍会走酒馆原生裁切。')
       : '角色卡图片单独放置，后续可与砚台书架的封面管理联动。';
-    const headerHtml = '<div class="ytps-gallery-back"><button class="ytps-btn ytps-quiet" data-action="gallery-back-editor"><i class="fa-solid fa-arrow-left"></i> ' + backLabel + '</button>' + topApplyBtn + '</div>' + sheetTabs + '<div class="ytps-toolbar"><input class="ytps-input" data-field="assetQuery" value="' + esc(this.state.assetQuery || '') + '" placeholder="搜索' + (sheet === 'avatars' ? '头像' : '角色卡') + '…"><button class="ytps-btn ytps-primary" data-action="import-assets"><i class="fa-solid fa-' + (sheet === 'avatars' ? 'images' : 'upload') + '"></i> ' + uploadLabel + '</button><span class="ytps-count">' + list.length + ' 项</span></div>';
-    const resultsHtml = '<div class="ytps-gallery-help"><i class="fa-solid fa-circle-info"></i><span>' + helpText + '</span></div>' + selectedBar + '<div class="ytps-dropzone" data-action="import-assets"><i class="fa-solid fa-cloud-arrow-up"></i><span>拖入' + (sheet === 'avatars' ? '头像图片' : 'PNG 角色卡或 JSON') + '</span></div>' + (list.length ? '<div class="ytps-gallery-grid ' + (sheet === 'cards' ? 'is-card-sheet' : 'is-avatar-sheet') + '">' + list.map(a => this.assetCard(a)).join('') + '</div>' : '<div class="ytps-empty">' + empty + '</div>');
+    const fitMode = this.state.galleryThumbFit === 'contain' ? 'contain' : 'smart';
+    const fitToggleBtn = '<button type="button" class="ytps-btn ytps-fold-toggle ' + (fitMode === 'contain' ? 'is-active' : '') + '" data-action="toggle-gallery-fit" title="' + (fitMode === 'contain' ? '当前完整展示整张原图，点击切回智能 3:4 护脸预览' : '当前智能 3:4 护脸预览（竖图自动看脸、横图自动不裁边），点击切为全部显示完整原图') + '"><i class="fa-solid ' + (fitMode === 'contain' ? 'fa-expand' : 'fa-crop-simple') + '"></i> ' + (fitMode === 'contain' ? '全图' : '智能') + '</button>';
+    const headerHtml = '<div class="ytps-gallery-back"><button class="ytps-btn ytps-quiet" data-action="gallery-back-editor"><i class="fa-solid fa-arrow-left"></i> ' + backLabel + '</button>' + topApplyBtn + '</div>' + sheetTabs + '<div class="ytps-toolbar"><input class="ytps-input" data-field="assetQuery" value="' + esc(this.state.assetQuery || '') + '" placeholder="搜索' + (sheet === 'avatars' ? '头像' : '角色卡') + '…">' + fitToggleBtn + '<button class="ytps-btn ytps-primary" data-action="import-assets"><i class="fa-solid fa-' + (sheet === 'avatars' ? 'images' : 'upload') + '"></i> ' + uploadLabel + '</button><span class="ytps-count">' + list.length + ' 项</span></div>';
+    const resultsHtml = '<div class="ytps-gallery-help"><i class="fa-solid fa-circle-info"></i><span>' + helpText + '</span></div>' + selectedBar + '<div class="ytps-dropzone" data-action="import-assets"><i class="fa-solid fa-cloud-arrow-up"></i><span>拖入' + (sheet === 'avatars' ? '头像图片' : 'PNG 角色卡或 JSON') + '</span></div>' + (list.length ? '<div class="ytps-gallery-grid ' + (sheet === 'cards' ? 'is-card-sheet' : 'is-avatar-sheet') + (fitMode === 'contain' ? ' is-fit-contain' : '') + '">' + list.map(a => this.assetCard(a)).join('') + '</div>' : '<div class="ytps-empty">' + empty + '</div>');
     return { list, headerHtml, resultsHtml };
+  }
+  applyGalleryThumbOrientation(img) {
+    if (!img || String(img.tagName || '').toUpperCase() !== 'IMG') return '';
+    const thumb = img.closest?.('.ytps-asset-thumb');
+    if (!thumb) return '';
+    const nw = Number(img.naturalWidth || 0);
+    const nh = Number(img.naturalHeight || 0);
+    const orient = nw > 0 && nh > 0 ? classifyGalleryThumbOrientation(nw, nh) : '';
+    const cls = thumb.classList;
+    if (cls && orient) {
+      cls.remove?.('is-orient-tall', 'is-orient-portrait', 'is-orient-square', 'is-orient-landscape');
+      cls.add?.('is-orient-' + orient);
+      if (thumb.dataset) thumb.dataset.ytpsOrient = orient;
+    }
+    const needBackdrop = orient === 'landscape' || this.state.galleryThumbFit === 'contain';
+    const rawSrc = String(img.currentSrc || img.getAttribute?.('src') || img.src || '').trim();
+    if (thumb.style) {
+      if (needBackdrop && rawSrc) {
+        const safeSrc = rawSrc.replace(/["\\\n\r()]/g, ch => encodeURIComponent(ch));
+        thumb.style.setProperty?.('--ytps-thumb-bg', 'url("' + safeSrc + '")');
+      } else {
+        thumb.style.removeProperty?.('--ytps-thumb-bg');
+      }
+    }
+    return orient;
+  }
+  syncGalleryThumbOrientations() {
+    if (!this.root?.querySelectorAll) return;
+    const imgs = this.root.querySelectorAll('.ytps-asset-thumb img');
+    for (const img of imgs) {
+      if (img?.complete && Number(img.naturalWidth || 0) > 0) {
+        this.applyGalleryThumbOrientation(img);
+      } else if (this.state.galleryThumbFit === 'contain') {
+        this.applyGalleryThumbOrientation(img);
+      }
+    }
   }
   gallery() {
     const { headerHtml, resultsHtml } = this.buildGallerySections();
@@ -1232,6 +1288,7 @@ class App {
       if (!box) return false;
       const { list, resultsHtml } = this.buildGallerySections();
       box.innerHTML = resultsHtml;
+      this.syncGalleryThumbOrientations();
       const countEl = this.root.querySelector?.('.ytps-toolbar .ytps-count');
       if (countEl) countEl.textContent = list.length + ' 项';
       return true;
@@ -1926,6 +1983,13 @@ class App {
       return;
     }
     if (action === 'gallery-sheet') { this.state.gallerySheet = el.dataset.sheet === 'cards' ? 'cards' : 'avatars'; this.setLocalUi({ gallerySheet: this.state.gallerySheet }); this.state.assetQuery = ''; this.render(); await this.call('setGallerySheet', this.state.gallerySheet); return; }
+    if (action === 'toggle-gallery-fit') {
+      const nextFit = this.state.galleryThumbFit === 'contain' ? 'smart' : 'contain';
+      this.state.galleryThumbFit = nextFit;
+      this.setLocalUi({ galleryThumbFit: nextFit });
+      this.render();
+      return;
+    }
     if (action === 'import-assets') { if (!this.fileInput) { this.fileInput = document.createElement('input'); this.fileInput.type = 'file'; this.fileInput.multiple = true; this.fileInput.addEventListener('change', () => this.importFiles(this.fileInput.files)); } this.fileInput.accept = this.state.gallerySheet === 'cards' ? 'image/*,.json' : 'image/*'; this.fileInput.click(); return; }
     if (action === 'remove-asset') return this.call('removeGalleryAsset', el.dataset.id);
     if (action === 'start-rename-asset') {

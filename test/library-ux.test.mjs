@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { clusterSameNamePersonas, createApp, groupSameNamePersonas } from '../ui.js';
+import { classifyGalleryThumbOrientation, clusterSameNamePersonas, createApp, groupSameNamePersonas } from '../ui.js';
 
 function createMiniDomEnv() {
   const makeNode = (tagName = 'div', attrs = {}) => {
@@ -513,4 +513,91 @@ test('v1.2.23 一键跳转人设绑定世界书：当前人设卡/编辑页/预�
     globalThis.window = prevWin;
     globalThis.requestAnimationFrame = prevRaf;
   }
+});
+
+test('v1.2.24 图库 3:4 智能护脸构图：按原图比例自动分流（超长竖图贴顶锁脸 / 竖图黄金位 / 横图模糊底不裁边）+ 工具栏智能/全图切换', async () => {
+  // 1) 纯比例分类校验
+  assert.equal(classifyGalleryThumbOrientation(720, 1280), 'tall');
+  assert.equal(classifyGalleryThumbOrientation(900, 1200), 'portrait');
+  assert.equal(classifyGalleryThumbOrientation(1000, 1000), 'square');
+  assert.equal(classifyGalleryThumbOrientation(1600, 900), 'landscape');
+  assert.equal(classifyGalleryThumbOrientation(0, 0), 'portrait');
+
+  // 2) 运行时按图分类与「智能 / 全图」切换校验
+  const { doc, win } = createMiniDomEnv();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    const app = createApp({
+      version: '1.2.24',
+      adapter: { findNativePersonaPanel: () => doc.querySelector('#persona-management-block') },
+      actions: {},
+      getState: () => ({
+        state: {
+          gallery: [
+            { id: 'a1', name: '竖图人像', kind: 'avatar', url: '/img/tall.png' },
+            { id: 'a2', name: '横图风景', kind: 'avatar', url: '/img/wide.png' },
+          ],
+        },
+        personas: [{ id: 'u1', name: '阿砚' }],
+        current: {},
+        target: {},
+      }),
+    });
+    app.mount();
+    app.setLocalUi({ tab: 'gallery', gallerySheet: 'avatars' });
+    app.state.activeTab = 'gallery';
+    app.state.gallery = [
+      { id: 'a1', name: '竖图人像', kind: 'avatar', url: '/img/tall.png' },
+      { id: 'a2', name: '横图风景', kind: 'avatar', url: '/img/wide.png' },
+    ];
+    app.render();
+
+    assert.match(app.root.innerHTML, /data-action="toggle-gallery-fit"/, '图库工具栏必须提供智能/全图切换钮');
+    assert.doesNotMatch(app.root.innerHTML, /ytps-gallery-grid[^"]*is-fit-contain/, '默认启用智能 3:4 护脸模式');
+
+    // 模拟加载超长竖图 vs 横图
+    const tallThumb = doc.createElement('div');
+    tallThumb.className = 'ytps-asset-thumb';
+    const tallImg = { tagName: 'IMG', naturalWidth: 720, naturalHeight: 1280, src: '/img/tall.png', closest: () => tallThumb };
+    assert.equal(app.applyGalleryThumbOrientation(tallImg), 'tall');
+    assert.equal(tallThumb.classList.contains('is-orient-tall'), true);
+    assert.equal(tallThumb.style.getPropertyValue('--ytps-thumb-bg'), '', '智能模式下竖图不需要模糊底');
+
+    const wideThumb = doc.createElement('div');
+    wideThumb.className = 'ytps-asset-thumb';
+    const wideImg = { tagName: 'IMG', naturalWidth: 1600, naturalHeight: 900, src: '/img/wide.png', closest: () => wideThumb };
+    assert.equal(app.applyGalleryThumbOrientation(wideImg), 'landscape');
+    assert.equal(wideThumb.classList.contains('is-orient-landscape'), true);
+    assert.match(wideThumb.style.getPropertyValue('--ytps-thumb-bg'), /url\("\/img\/wide\.png"\)/, '横图自动挂载同图模糊底防裁左右');
+
+    // 点击切换到「全图」模式
+    const fitBtn = doc.createElement('button');
+    fitBtn.dataset.action = 'toggle-gallery-fit';
+    app.root.appendChild(fitBtn);
+    await app.onClick({ target: { closest: () => fitBtn }, preventDefault() {}, stopPropagation() {} });
+    assert.equal(app.state.galleryThumbFit, 'contain');
+    assert.match(app.root.innerHTML, /ytps-gallery-grid[^"]*is-fit-contain/, '切至全图模式后网格挂载 is-fit-contain');
+
+    // 全图模式下竖图也自动启用同图模糊底
+    app.applyGalleryThumbOrientation(tallImg);
+    assert.match(tallThumb.style.getPropertyValue('--ytps-thumb-bg'), /url\("\/img\/tall\.png"\)/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+
+  // 3) CSS 核验：3:4 画册比例、默认护脸重心 50% 18%、超长竖图 50% 10%、观月札记高权重压制
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(cssText, /\.ytps-asset-thumb\s*\{[^}]*aspect-ratio:3 \/ 4;/);
+  assert.match(cssText, /\.ytps-asset-thumb img\s*\{[^}]*object-position:50% 18% !important;/);
+  assert.match(cssText, /\.ytps-asset-thumb\.is-orient-tall > img\s*\{[^}]*object-position:50% 10% !important;/);
+  assert.match(cssText, /#PersonaManagement #yt-persona-native-workspace \.ytps-asset-thumb\.is-orient-landscape > img/);
+  assert.match(cssText, /\.ytps-current-avatar img,\.ytps-row-avatar img\s*\{[^}]*object-position:50% 18%;/);
 });
