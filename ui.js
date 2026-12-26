@@ -17,6 +17,8 @@ const DESKTOP_LAYOUT_MIN_VW = 1200;
 const DESKTOP_DEFAULT_WIDTH = 430;
 const DESKTOP_MIN_WIDTH = 340;
 const DESKTOP_MAX_WIDTH = 680;
+const DESKTOP_MIN_HEIGHT = 240;
+const DESKTOP_MAX_HEIGHT = 3000;
 const DESKTOP_EDGE_SNAP_PX = 28;
 const NATIVE_PERSONA_CONTROL_IDS = new Set([
   'persona_rename_button',
@@ -63,13 +65,16 @@ function normalizeDesktopLayout(raw) {
   const mode = ['center', 'left', 'right', 'float'].includes(src.mode) ? src.mode : 'center';
   const pinned = mode !== 'center' && Boolean(src.pinned);
   const width = clampDesktopNum(src.width, DESKTOP_MIN_WIDTH, DESKTOP_MAX_WIDTH, DESKTOP_DEFAULT_WIDTH);
+  const height = src.height !== null && src.height !== undefined && Number.isFinite(Number(src.height))
+    ? clampDesktopNum(src.height, DESKTOP_MIN_HEIGHT, DESKTOP_MAX_HEIGHT, 560)
+    : null;
   const left = src.left !== null && src.left !== undefined && Number.isFinite(Number(src.left))
     ? clampDesktopNum(src.left, 0, 10000, 16)
     : null;
   const top = src.top !== null && src.top !== undefined && Number.isFinite(Number(src.top))
     ? clampDesktopNum(src.top, 0, 10000, 56)
     : null;
-  return { mode, pinned, width, left, top };
+  return { mode, pinned, width, height, left, top };
 }
 function readDesktopLayout() {
   try {
@@ -258,7 +263,40 @@ class App {
     const layout = this.desktopLayout || normalizeDesktopLayout(null);
     const icon = globalThis.document?.querySelector?.('#persona-management-button .drawer-icon');
 
-    if (!isDesktop || layout.mode === 'center') {
+    if (!isDesktop) {
+      drawer.removeAttribute?.('data-ytps-desktop-layout');
+      drawer.removeAttribute?.('data-ytps-pinned');
+      drawer.removeAttribute?.('data-ytps-custom-height');
+      if (drawer.dataset?.ytpsDragged === '1') {
+        drawer.removeAttribute?.('data-dragged');
+        delete drawer.dataset.ytpsDragged;
+      }
+      drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-dock-height');
+      drawer.style?.removeProperty?.('--ytps-float-left');
+      drawer.style?.removeProperty?.('--ytps-float-top');
+      if (drawer.dataset?.ytpsOwnedPin === '1') {
+        drawer.classList?.remove?.('pinnedOpen');
+        icon?.classList?.remove?.('drawerPinnedOpen');
+        delete drawer.dataset.ytpsOwnedPin;
+      }
+      return;
+    }
+
+    const minTop = this.readMinDrawerTopPx();
+    const applyCustomHeight = topAnchor => {
+      if (layout.height != null) {
+        const maxAllowedH = Math.max(DESKTOP_MIN_HEIGHT, Math.min(DESKTOP_MAX_HEIGHT, Math.round((vh || 960) - topAnchor - 12)));
+        const height = clampDesktopNum(layout.height, DESKTOP_MIN_HEIGHT, maxAllowedH, DESKTOP_MIN_HEIGHT);
+        drawer.setAttribute?.('data-ytps-custom-height', '1');
+        drawer.style?.setProperty?.('--ytps-dock-height', `${height}px`);
+      } else {
+        drawer.removeAttribute?.('data-ytps-custom-height');
+        drawer.style?.removeProperty?.('--ytps-dock-height');
+      }
+    };
+
+    if (layout.mode === 'center') {
       drawer.removeAttribute?.('data-ytps-desktop-layout');
       drawer.removeAttribute?.('data-ytps-pinned');
       if (drawer.dataset?.ytpsDragged === '1') {
@@ -268,6 +306,7 @@ class App {
       drawer.style?.removeProperty?.('--ytps-side-width');
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');
+      applyCustomHeight(minTop);
       if (drawer.dataset?.ytpsOwnedPin === '1') {
         drawer.classList?.remove?.('pinnedOpen');
         icon?.classList?.remove?.('drawerPinnedOpen');
@@ -283,7 +322,6 @@ class App {
     drawer.style?.setProperty?.('--ytps-side-width', `${width}px`);
 
     if (layout.mode === 'float') {
-      const minTop = this.readMinDrawerTopPx();
       const maxLeft = Math.max(8, vw - width - 8);
       const clampedLeft = clampDesktopNum(layout.left ?? Math.max(12, vw - width - 12), 8, maxLeft, 12);
       const maxTop = Math.max(minTop, vh - 180);
@@ -292,6 +330,7 @@ class App {
       if (drawer.dataset) drawer.dataset.ytpsDragged = '1';
       drawer.style?.setProperty?.('--ytps-float-left', `${clampedLeft}px`);
       drawer.style?.setProperty?.('--ytps-float-top', `${clampedTop}px`);
+      applyCustomHeight(clampedTop);
     } else {
       if (drawer.dataset?.ytpsDragged === '1') {
         drawer.removeAttribute?.('data-dragged');
@@ -299,6 +338,7 @@ class App {
       }
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');
+      applyCustomHeight(minTop + 2);
     }
 
     if (layout.pinned) {
@@ -340,23 +380,33 @@ class App {
         return;
       }
       if (this._desktopResize) {
-        const dx = Number(event.clientX || 0) - this._desktopResize.startX;
-        const { vw } = this.getDesktopViewport();
-        const maxAllowed = Math.max(DESKTOP_MIN_WIDTH, Math.min(DESKTOP_MAX_WIDTH, Math.round(vw * 0.56)));
-        if (this._desktopResize.edge === 'right') {
-          const nextW = clampDesktopNum(this._desktopResize.startWidth + dx, DESKTOP_MIN_WIDTH, maxAllowed, DESKTOP_DEFAULT_WIDTH);
-          this._desktopResize.lastWidth = nextW;
-          drawer.style.setProperty('--ytps-side-width', `${nextW}px`);
-        } else {
-          const nextW = clampDesktopNum(this._desktopResize.startWidth - dx, DESKTOP_MIN_WIDTH, maxAllowed, DESKTOP_DEFAULT_WIDTH);
-          this._desktopResize.lastWidth = nextW;
-          drawer.style.setProperty('--ytps-side-width', `${nextW}px`);
-          if (this._desktopResize.mode === 'float') {
-            const deltaW = nextW - this._desktopResize.startWidth;
-            const nextLeft = clampDesktopNum(this._desktopResize.startLeft - deltaW, 8, Math.max(8, vw - nextW - 8), 12);
-            this._desktopResize.lastLeft = nextLeft;
-            drawer.style.setProperty('--ytps-float-left', `${nextLeft}px`);
+        const { vw, vh } = this.getDesktopViewport();
+        if (this._desktopResize.changesWidth) {
+          const dx = Number(event.clientX || 0) - this._desktopResize.startX;
+          const maxAllowed = Math.max(DESKTOP_MIN_WIDTH, Math.min(DESKTOP_MAX_WIDTH, Math.round(vw * 0.56)));
+          if (this._desktopResize.edge === 'right' || this._desktopResize.edge === 'bottom-right') {
+            const nextW = clampDesktopNum(this._desktopResize.startWidth + dx, DESKTOP_MIN_WIDTH, maxAllowed, DESKTOP_DEFAULT_WIDTH);
+            this._desktopResize.lastWidth = nextW;
+            drawer.style.setProperty('--ytps-side-width', `${nextW}px`);
+          } else {
+            const nextW = clampDesktopNum(this._desktopResize.startWidth - dx, DESKTOP_MIN_WIDTH, maxAllowed, DESKTOP_DEFAULT_WIDTH);
+            this._desktopResize.lastWidth = nextW;
+            drawer.style.setProperty('--ytps-side-width', `${nextW}px`);
+            if (this._desktopResize.mode === 'float') {
+              const deltaW = nextW - this._desktopResize.startWidth;
+              const nextLeft = clampDesktopNum(this._desktopResize.startLeft - deltaW, 8, Math.max(8, vw - nextW - 8), 12);
+              this._desktopResize.lastLeft = nextLeft;
+              drawer.style.setProperty('--ytps-float-left', `${nextLeft}px`);
+            }
           }
+        }
+        if (this._desktopResize.changesHeight) {
+          const dy = Number(event.clientY || 0) - this._desktopResize.startY;
+          const maxAllowedH = Math.max(DESKTOP_MIN_HEIGHT, Math.min(DESKTOP_MAX_HEIGHT, Math.round((vh || 960) - this._desktopResize.startTop - 10)));
+          const nextH = clampDesktopNum(this._desktopResize.startHeight + dy, DESKTOP_MIN_HEIGHT, maxAllowedH, this._desktopResize.startHeight);
+          this._desktopResize.lastHeight = nextH;
+          drawer.setAttribute?.('data-ytps-custom-height', '1');
+          drawer.style.setProperty('--ytps-dock-height', `${nextH}px`);
         }
       }
     };
@@ -382,8 +432,14 @@ class App {
         const fin = this._desktopResize;
         this._desktopResize = null;
         drawer?.classList?.remove?.('is-ytps-resizing');
-        const patch = { width: fin.lastWidth };
-        if (fin.mode === 'float') patch.left = fin.lastLeft;
+        const patch = {};
+        if (fin.changesWidth) {
+          patch.width = fin.lastWidth;
+          if (fin.mode === 'float') patch.left = fin.lastLeft;
+        }
+        if (fin.changesHeight) {
+          patch.height = fin.lastHeight;
+        }
         this.updateDesktopLayout(patch);
       }
     };
@@ -406,17 +462,32 @@ class App {
     const drawer = this.findPersonaDrawer();
     if (!drawer) return;
     const resizeEl = event.target?.closest?.('.ytps-resize-handle');
-    if (resizeEl && this.desktopLayout.mode !== 'center') {
+    if (resizeEl) {
+      const rawEdge = String(resizeEl.dataset?.edge || 'right');
+      const edge = ['left', 'right', 'bottom', 'bottom-left', 'bottom-right'].includes(rawEdge) ? rawEdge : 'right';
+      const changesWidth = edge === 'left' || edge === 'right' || edge === 'bottom-left' || edge === 'bottom-right';
+      const changesHeight = edge === 'bottom' || edge === 'bottom-left' || edge === 'bottom-right';
+      if (this.desktopLayout.mode === 'center' && changesWidth) return;
       event.preventDefault?.();
       event.stopPropagation?.();
-      const rect = typeof drawer.getBoundingClientRect === 'function' ? drawer.getBoundingClientRect() : { left: 12, width: this.desktopLayout.width };
+      const rect = typeof drawer.getBoundingClientRect === 'function'
+        ? drawer.getBoundingClientRect()
+        : { left: 12, top: this.readMinDrawerTopPx(), width: this.desktopLayout.width, height: this.desktopLayout.height || 560 };
+      const startHeight = Math.max(DESKTOP_MIN_HEIGHT, Math.round(Number(rect.height) || this.desktopLayout.height || 560));
+      const startTop = Math.max(8, Math.round(Number(rect.top) || this.readMinDrawerTopPx()));
       this._desktopResize = {
-        edge: resizeEl.dataset.edge === 'left' ? 'left' : 'right',
+        edge,
+        changesWidth,
+        changesHeight,
         startX: Number(event.clientX || 0),
+        startY: Number(event.clientY || 0),
         startWidth: this.desktopLayout.width,
+        startHeight,
         startLeft: Number(rect.left || 0),
+        startTop,
         mode: this.desktopLayout.mode,
         lastWidth: this.desktopLayout.width,
+        lastHeight: startHeight,
         lastLeft: Number(rect.left || 0),
       };
       drawer.classList?.add?.('is-ytps-resizing');
@@ -484,8 +555,18 @@ class App {
       this.root.addEventListener('dblclick', event => {
         if (event.target?.closest?.('.ytps-desktop-drag')) {
           this.updateDesktopLayout({ mode: this.desktopLayout.mode === 'center' ? 'right' : 'center', left: null, top: null });
-        } else if (event.target?.closest?.('.ytps-resize-handle')) {
-          this.updateDesktopLayout({ width: DESKTOP_DEFAULT_WIDTH });
+          return;
+        }
+        const handle = event.target?.closest?.('.ytps-resize-handle');
+        if (handle) {
+          const edge = String(handle.dataset?.edge || '');
+          if (edge === 'bottom') {
+            this.updateDesktopLayout({ height: null });
+          } else if (edge === 'bottom-left' || edge === 'bottom-right') {
+            this.updateDesktopLayout({ width: DESKTOP_DEFAULT_WIDTH, height: null });
+          } else {
+            this.updateDesktopLayout({ width: DESKTOP_DEFAULT_WIDTH });
+          }
         }
       });
       this.root.addEventListener('input', event => this.onInput(event));
@@ -524,8 +605,10 @@ class App {
     if (drawer) {
       drawer.removeAttribute?.('data-ytps-desktop-layout');
       drawer.removeAttribute?.('data-ytps-pinned');
+      drawer.removeAttribute?.('data-ytps-custom-height');
       drawer.classList?.remove?.('is-ytps-dragging', 'is-ytps-resizing');
       drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-dock-height');
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');
     }
@@ -671,6 +754,7 @@ class App {
     this._resetListScrollOnNextRender = false;
     const prevListScrollTop = keepScroll ? Number(this.root.querySelector?.('.ytps-persona-list')?.scrollTop || 0) : 0;
     const prevGalleryScrollTop = keepScroll ? Number(this.root.querySelector?.('.ytps-gallery-grid')?.scrollTop || 0) : 0;
+    const prevBodyScrollTop = keepScroll ? Number(this.root.querySelector?.('.ytps-body')?.scrollTop || 0) : 0;
     const drawerEl = keepScroll ? (this.findPersonaDrawer?.() || this.root.closest?.('#PersonaManagement, .drawer-content')) : null;
     const prevDrawerScrollTop = keepScroll ? Number(drawerEl?.scrollTop || 0) : 0;
     const externalTools = this.discoverExternalPersonaTools();
@@ -692,7 +776,10 @@ class App {
       '</div></div>';
     const resizeHandlesHtml =
       '<div class="ytps-resize-handle is-left" data-edge="left" title="左右拖动调整宽度（双击还原默认宽）"></div>' +
-      '<div class="ytps-resize-handle is-right" data-edge="right" title="左右拖动调整宽度（双击还原默认宽）"></div>';
+      '<div class="ytps-resize-handle is-right" data-edge="right" title="左右拖动调整宽度（双击还原默认宽）"></div>' +
+      '<div class="ytps-resize-handle is-bottom" data-edge="bottom" title="上下拖动调整高度（双击还原默认高度）"></div>' +
+      '<div class="ytps-resize-handle is-corner-bl" data-edge="bottom-left" title="拖动左下角同时调整宽高（双击还原默认尺寸）"></div>' +
+      '<div class="ytps-resize-handle is-corner-br" data-edge="bottom-right" title="拖动右下角同时调整宽高（双击还原默认尺寸）"></div>';
     // The host already provides the surrounding persona-management title.
     // Keep this takeover focused on the four working tabs instead of adding a
     // second branded header and a low-discoverability collapse arrow.
@@ -714,6 +801,10 @@ class App {
       if (prevGalleryScrollTop > 0) {
         const gridEl = this.root.querySelector?.('.ytps-gallery-grid');
         if (gridEl) gridEl.scrollTop = prevGalleryScrollTop;
+      }
+      if (prevBodyScrollTop > 0) {
+        const bodyEl = this.root.querySelector?.('.ytps-body');
+        if (bodyEl) bodyEl.scrollTop = prevBodyScrollTop;
       }
       if (prevDrawerScrollTop > 0 && drawerEl) {
         drawerEl.scrollTop = prevDrawerScrollTop;
@@ -741,6 +832,21 @@ class App {
       if (drawerRect.height <= 0 || rootRect.height <= 0) return;
       const style = typeof globalThis.getComputedStyle === 'function' ? globalThis.getComputedStyle(drawer) : null;
       const padBottom = parseFloat(style?.paddingBottom || '0') || 0;
+      const desktopMode = drawer.getAttribute?.('data-ytps-desktop-layout') || '';
+      const hasDefiniteHeight = desktopMode === 'left' || desktopMode === 'right' || drawer.getAttribute?.('data-ytps-custom-height') === '1';
+      if (hasDefiniteHeight) {
+        const listSel = tab === 'gallery' ? '.ytps-gallery-grid' : '.ytps-persona-list';
+        const targetEl = this.root.querySelector?.(listSel);
+        if (targetEl && typeof targetEl.getBoundingClientRect === 'function') {
+          const targetRect = targetEl.getBoundingClientRect();
+          const avail = Math.floor(drawerRect.bottom - padBottom - targetRect.top - 14);
+          if (Number.isFinite(avail) && avail > 120) {
+            const clamped = Math.max(140, avail);
+            this.root.style.setProperty(tab === 'gallery' ? '--ytps-gallery-max-height' : '--ytps-list-max-height', `${clamped}px`);
+            return;
+          }
+        }
+      }
       const unusedBottom = Math.floor(drawerRect.bottom - padBottom - rootRect.bottom);
       if (unusedBottom > 32) {
         this.root.style.setProperty('--ytps-list-max-height', `${440 + unusedBottom - 8}px`);

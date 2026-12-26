@@ -1178,6 +1178,35 @@
     background:color-mix(in srgb, var(--ytps-accent) 18%, transparent);
     border-color:color-mix(in srgb, var(--ytps-accent) 44%, transparent);
   }
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover.openDrawer {
+    display:flex !important;
+    flex-direction:column !important;
+    overflow:hidden !important;
+  }
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover.openDrawer > .flex-container,
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover.openDrawer #persona-management-block.ytps-takeover,
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover.openDrawer #persona-management-block.ytps-takeover > #yt-persona-native-workspace {
+    display:flex !important;
+    flex-direction:column !important;
+    flex:1 1 auto !important;
+    min-height:0 !important;
+    width:100% !important;
+  }
+  #PersonaManagement.ytps-drawer-takeover.openDrawer .ytps-desktop-bar,
+  #PersonaManagement.ytps-drawer-takeover.openDrawer .ytps-tabs-shell {
+    flex:0 0 auto;
+  }
+  #PersonaManagement.ytps-drawer-takeover.openDrawer .ytps-body {
+    flex:1 1 auto;
+    min-height:0;
+    overflow-y:auto;
+    overflow-x:hidden;
+  }
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover.openDrawer[data-ytps-custom-height="1"] {
+    bottom:auto !important;
+    height:var(--ytps-dock-height) !important;
+    max-height:calc(100dvh - var(--stm-drawer-top, var(--topBarBlockSize, 48px)) - 12px) !important;
+  }
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="left"],
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="right"] {
     position:fixed !important;
@@ -1194,8 +1223,12 @@
     border:1px solid var(--ytps-line) !important;
     border-radius:12px !important;
     box-shadow:0 14px 38px rgba(0,0,0,.36) !important;
-    overflow-y:auto !important;
-    overflow-x:hidden !important;
+    overflow:hidden !important;
+  }
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="left"][data-ytps-custom-height="1"],
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="right"][data-ytps-custom-height="1"] {
+    bottom:auto !important;
+    height:var(--ytps-dock-height) !important;
   }
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="left"] {
     left:10px !important;
@@ -1221,8 +1254,11 @@
     border:1px solid var(--ytps-line) !important;
     border-radius:12px !important;
     box-shadow:0 18px 46px rgba(0,0,0,.44) !important;
-    overflow-y:auto !important;
-    overflow-x:hidden !important;
+    overflow:hidden !important;
+  }
+  #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="float"][data-ytps-custom-height="1"] {
+    height:var(--ytps-dock-height) !important;
+    max-height:calc(100dvh - var(--ytps-float-top, 56px) - 10px) !important;
   }
   #PersonaManagement.is-ytps-dragging,
   #PersonaManagement.is-ytps-resizing {
@@ -1235,11 +1271,12 @@
   }
   #PersonaManagement[data-ytps-desktop-layout="left"] .ytps-resize-handle.is-right,
   #PersonaManagement[data-ytps-desktop-layout="right"] .ytps-resize-handle.is-left,
-  #PersonaManagement[data-ytps-desktop-layout="float"] .ytps-resize-handle {
+  #PersonaManagement[data-ytps-desktop-layout="float"] .ytps-resize-handle.is-left,
+  #PersonaManagement[data-ytps-desktop-layout="float"] .ytps-resize-handle.is-right {
     display:block;
     position:absolute;
     top:28px;
-    bottom:8px;
+    bottom:14px;
     width:7px;
     z-index:8;
     cursor:ew-resize;
@@ -1247,7 +1284,43 @@
   }
   .ytps-resize-handle.is-left { left:-1px; }
   .ytps-resize-handle.is-right { right:-1px; }
-  .ytps-resize-handle::after {
+  #PersonaManagement.ytps-drawer-takeover .ytps-resize-handle.is-bottom {
+    display:block;
+    position:absolute;
+    left:14px;
+    right:14px;
+    bottom:-1px;
+    height:8px;
+    z-index:9;
+    cursor:ns-resize;
+    touch-action:none;
+  }
+  #PersonaManagement[data-ytps-desktop-layout="right"] .ytps-resize-handle.is-corner-bl,
+  #PersonaManagement[data-ytps-desktop-layout="float"] .ytps-resize-handle.is-corner-bl {
+    display:block;
+    position:absolute;
+    left:-1px;
+    bottom:-1px;
+    width:14px;
+    height:14px;
+    z-index:10;
+    cursor:nesw-resize;
+    touch-action:none;
+  }
+  #PersonaManagement[data-ytps-desktop-layout="left"] .ytps-resize-handle.is-corner-br,
+  #PersonaManagement[data-ytps-desktop-layout="float"] .ytps-resize-handle.is-corner-br {
+    display:block;
+    position:absolute;
+    right:-1px;
+    bottom:-1px;
+    width:14px;
+    height:14px;
+    z-index:10;
+    cursor:nwse-resize;
+    touch-action:none;
+  }
+  .ytps-resize-handle.is-left::after,
+  .ytps-resize-handle.is-right::after {
     content:"";
     position:absolute;
     top:50%;
@@ -1259,9 +1332,51 @@
     background:transparent;
     transition:background-color .14s ease;
   }
-  .ytps-resize-handle:hover::after,
-  #PersonaManagement.is-ytps-resizing .ytps-resize-handle::after {
+  .ytps-resize-handle.is-bottom::after {
+    content:"";
+    position:absolute;
+    left:50%;
+    top:50%;
+    width:44px;
+    height:2px;
+    border-radius:999px;
+    transform:translate(-50%, -50%);
+    background:transparent;
+    transition:background-color .14s ease;
+  }
+  .ytps-resize-handle.is-corner-bl::after,
+  .ytps-resize-handle.is-corner-br::after {
+    content:"";
+    position:absolute;
+    bottom:3px;
+    width:8px;
+    height:8px;
+    border-bottom:2px solid transparent;
+    transition:border-color .14s ease;
+  }
+  .ytps-resize-handle.is-corner-bl::after {
+    left:3px;
+    border-left:2px solid transparent;
+    border-bottom-left-radius:3px;
+  }
+  .ytps-resize-handle.is-corner-br::after {
+    right:3px;
+    border-right:2px solid transparent;
+    border-bottom-right-radius:3px;
+  }
+  .ytps-resize-handle.is-left:hover::after,
+  .ytps-resize-handle.is-right:hover::after,
+  .ytps-resize-handle.is-bottom:hover::after,
+  #PersonaManagement.is-ytps-resizing .ytps-resize-handle.is-left::after,
+  #PersonaManagement.is-ytps-resizing .ytps-resize-handle.is-right::after,
+  #PersonaManagement.is-ytps-resizing .ytps-resize-handle.is-bottom::after {
     background:color-mix(in srgb, var(--ytps-accent) 72%, transparent);
+  }
+  .ytps-resize-handle.is-corner-bl:hover::after,
+  .ytps-resize-handle.is-corner-br:hover::after,
+  #PersonaManagement.is-ytps-resizing .ytps-resize-handle.is-corner-bl::after,
+  #PersonaManagement.is-ytps-resizing .ytps-resize-handle.is-corner-br::after {
+    border-color:color-mix(in srgb, var(--ytps-accent) 76%, transparent);
   }
   /* 侧边竖条态下精简内部标签与编辑器单列排布，窄到 360px 依然清爽舒展 */
   #PersonaManagement[data-ytps-desktop-layout] #yt-persona-native-workspace .ytps-tabs {

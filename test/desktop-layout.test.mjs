@@ -185,3 +185,135 @@ test('v1.2.19 人设馆桌面宽屏停靠（左/中/右/浮窗）、原生 pinne
     globalThis.sessionStorage = prevSS;
   }
 });
+
+test('v1.2.25 人设馆电脑端底边调高度、底角同步调宽高与双击还原（覆盖居中/侧靠/浮窗并跨刷新持久化）', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+
+  const storeMap = new Map();
+  const fakeStorage = {
+    getItem: k => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: k => storeMap.delete(k),
+  };
+  const docListeners = new Map();
+  const doc = {
+    documentElement: { clientWidth: 1680, clientHeight: 1000 },
+    body: null,
+    createElement: tag => createMiniEl(tag, doc),
+    addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+    removeEventListener: (t, fn) => { const arr = docListeners.get(t); if (arr) docListeners.set(t, arr.filter(x => x !== fn)); },
+    dispatchEvent: evt => { for (const fn of (docListeners.get(evt.type) || [])) fn(evt); },
+    querySelector: sel => (sel === '#PersonaManagement' ? drawer : sel === '#persona-management-block' ? host : sel.includes('.drawer-icon') ? icon : null),
+    querySelectorAll: () => [],
+  };
+  doc.body = createMiniEl('body', doc);
+  const drawer = createMiniEl('div', doc);
+  drawer.id = 'PersonaManagement';
+  drawer.className = 'drawer-content openDrawer ytps-drawer-takeover';
+  const host = createMiniEl('div', doc);
+  host.id = 'persona-management-block';
+  const icon = createMiniEl('div', doc);
+  icon.className = 'drawer-icon';
+  drawer.append(host);
+  doc.body.append(drawer, icon);
+
+  const win = {
+    innerWidth: 1680,
+    innerHeight: 1000,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '48px', paddingBottom: '0px' }),
+  };
+
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.localStorage = fakeStorage;
+  globalThis.sessionStorage = fakeStorage;
+
+  try {
+    const app = createApp({ adapter: { findNativePersonaPanel: () => host }, actions: {} });
+    app.open();
+
+    // 1) 渲染底边与双底角手柄
+    assert.ok(app.root.innerHTML.includes('ytps-resize-handle is-bottom'), '应渲染底边高度手柄');
+    assert.ok(app.root.innerHTML.includes('ytps-resize-handle is-corner-bl'), '应渲染左下角缩放手柄');
+    assert.ok(app.root.innerHTML.includes('ytps-resize-handle is-corner-br'), '应渲染右下角缩放手柄');
+
+    // 2) 居中模式下可直接拖动底边调高并持久化（忽略居中态水平调宽）
+    app.onPointerDown({
+      button: 0,
+      clientX: 600,
+      clientY: 696,
+      target: { closest: sel => (sel === '.ytps-resize-handle' ? { dataset: { edge: 'bottom' } } : null) },
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 600, clientY: 856 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(drawer.getAttribute('data-ytps-custom-height'), '1');
+    assert.equal(drawer.style.getPropertyValue('--ytps-dock-height'), '800px');
+    assert.equal(app.desktopLayout.height, 800);
+
+    // 3) 双击底边手柄一键还原默认高度（height -> null）
+    app.root.dispatchEvent({
+      type: 'dblclick',
+      target: { closest: sel => (sel === '.ytps-resize-handle' ? { dataset: { edge: 'bottom' } } : null) },
+    });
+    assert.equal(app.desktopLayout.height, null);
+    assert.equal(drawer.getAttribute('data-ytps-custom-height'), null);
+    assert.equal(drawer.style.getPropertyValue('--ytps-dock-height'), '');
+
+    // 4) 浮窗模式下拖动左下角，同时改变宽度、高度并反向同步 left 坐标
+    app.updateDesktopLayout({ mode: 'float', width: 430, left: 480, top: 56 });
+    app.onPointerDown({
+      button: 0,
+      clientX: 480,
+      clientY: 696,
+      target: { closest: sel => (sel === '.ytps-resize-handle' ? { dataset: { edge: 'bottom-left' } } : null) },
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 420, clientY: 796 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(app.desktopLayout.width, 490);
+    assert.equal(app.desktopLayout.height, 740);
+    assert.equal(app.desktopLayout.left, 420);
+    assert.equal(drawer.style.getPropertyValue('--ytps-side-width'), '490px');
+    assert.equal(drawer.style.getPropertyValue('--ytps-dock-height'), '740px');
+    assert.equal(drawer.style.getPropertyValue('--ytps-float-left'), '420px');
+
+    // 5) 双击底角一键还原默认宽度与高度
+    app.root.dispatchEvent({
+      type: 'dblclick',
+      target: { closest: sel => (sel === '.ytps-resize-handle' ? { dataset: { edge: 'bottom-left' } } : null) },
+    });
+    assert.equal(app.desktopLayout.width, 430);
+    assert.equal(app.desktopLayout.height, null);
+    assert.equal(drawer.getAttribute('data-ytps-custom-height'), null);
+
+    // 6) 窄屏（< 1200px）自动清理自定义高度属性
+    app.updateDesktopLayout({ mode: 'right', width: 460, height: 720 });
+    assert.equal(drawer.getAttribute('data-ytps-custom-height'), '1');
+    win.innerWidth = 900;
+    app.applyDesktopLayout();
+    assert.equal(drawer.getAttribute('data-ytps-custom-height'), null);
+    assert.equal(drawer.style.getPropertyValue('--ytps-dock-height'), '');
+
+    // 7) CSS 规则检查：支持居中/侧靠/浮窗自定义高度与底边/底角手柄
+    const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(css.includes('[data-ytps-custom-height="1"]'));
+    assert.ok(css.includes('.ytps-resize-handle.is-bottom'));
+    assert.ok(css.includes('.ytps-resize-handle.is-corner-bl'));
+    assert.ok(css.includes('.ytps-resize-handle.is-corner-br'));
+
+    app.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevLS;
+    globalThis.sessionStorage = prevSS;
+  }
+});
