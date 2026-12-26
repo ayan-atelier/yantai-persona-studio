@@ -1102,19 +1102,23 @@
   #yt-persona-native-workspace {
     position:relative;
   }
-  .ytps-desktop-bar {
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
+  #yt-persona-native-workspace .ytps-desktop-bar {
+    display:flex !important;
+    align-items:center !important;
+    justify-content:space-between !important;
     gap:8px;
-    height:28px;
-    padding:0 8px 0 10px;
+    height:28px !important;
+    min-height:28px !important;
+    max-height:28px !important;
+    box-sizing:border-box !important;
+    overflow:hidden !important;
+    padding:0 8px 0 10px !important;
     border-bottom:1px solid color-mix(in srgb, var(--ytps-line) 70%, transparent);
     background:color-mix(in srgb, var(--ytps-panel) 72%, transparent);
     user-select:none;
     -webkit-user-select:none;
   }
-  .ytps-desktop-drag {
+  #yt-persona-native-workspace .ytps-desktop-drag {
     flex:1 1 auto;
     min-width:0;
     height:100%;
@@ -1125,34 +1129,46 @@
     font-size:11.5px;
     cursor:grab;
   }
-  .ytps-desktop-drag:hover {
+  #yt-persona-native-workspace .ytps-desktop-drag:hover {
     color:var(--ytps-text);
   }
-  .ytps-desktop-tools {
+  #yt-persona-native-workspace .ytps-desktop-tools {
     flex:0 0 auto;
-    display:inline-flex;
-    align-items:center;
+    display:inline-flex !important;
+    align-items:center !important;
+    height:24px !important;
     gap:5px;
   }
-  .ytps-desktop-mode-seg {
-    display:inline-flex;
-    align-items:center;
+  #yt-persona-native-workspace .ytps-desktop-mode-seg {
+    display:inline-flex !important;
+    align-items:center !important;
+    height:24px !important;
+    min-height:0 !important;
+    max-height:24px !important;
     gap:1px;
-    padding:1px;
+    padding:1px !important;
+    margin:0 !important;
+    box-sizing:border-box !important;
     border-radius:6px;
     border:1px solid color-mix(in srgb, var(--ytps-line) 80%, transparent);
     background:color-mix(in srgb, var(--ytps-bg) 42%, transparent);
   }
-  .ytps-desktop-mode-btn,
-  .ytps-desktop-pin-btn {
+  #yt-persona-native-workspace .ytps-desktop-mode-btn,
+  #yt-persona-native-workspace .ytps-desktop-pin-btn {
     appearance:none;
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
-    width:22px;
-    height:20px;
-    padding:0;
-    margin:0;
+    display:inline-flex !important;
+    align-items:center !important;
+    justify-content:center !important;
+    width:22px !important;
+    min-width:22px !important;
+    max-width:22px !important;
+    height:20px !important;
+    min-height:20px !important;
+    max-height:20px !important;
+    padding:0 !important;
+    margin:0 !important;
+    line-height:1 !important;
+    box-sizing:border-box !important;
     border:1px solid transparent;
     border-radius:5px;
     background:transparent;
@@ -1161,19 +1177,23 @@
     font-size:11px;
     transition:background-color .14s ease, color .14s ease, border-color .14s ease;
   }
-  .ytps-desktop-pin-btn {
-    width:24px;
-    height:22px;
+  #yt-persona-native-workspace .ytps-desktop-pin-btn {
+    width:24px !important;
+    min-width:24px !important;
+    max-width:24px !important;
+    height:22px !important;
+    min-height:22px !important;
+    max-height:22px !important;
     border-color:color-mix(in srgb, var(--ytps-line) 78%, transparent);
     background:color-mix(in srgb, var(--ytps-bg) 34%, transparent);
   }
-  .ytps-desktop-mode-btn:hover,
-  .ytps-desktop-pin-btn:hover {
+  #yt-persona-native-workspace .ytps-desktop-mode-btn:hover,
+  #yt-persona-native-workspace .ytps-desktop-pin-btn:hover {
     color:var(--ytps-text);
     background:rgba(128,128,128,.16);
   }
-  .ytps-desktop-mode-btn.is-active,
-  .ytps-desktop-pin-btn.is-active {
+  #yt-persona-native-workspace .ytps-desktop-mode-btn.is-active,
+  #yt-persona-native-workspace .ytps-desktop-pin-btn.is-active {
     color:var(--ytps-accent);
     background:color-mix(in srgb, var(--ytps-accent) 18%, transparent);
     border-color:color-mix(in srgb, var(--ytps-accent) 44%, transparent);
@@ -1210,13 +1230,13 @@
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="left"],
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="right"] {
     position:fixed !important;
-    top:calc(var(--stm-drawer-top, var(--topBarBlockSize, 48px)) + 8px) !important;
+    top:var(--ytps-side-top, calc(var(--stm-drawer-top, var(--topBarBlockSize, 48px)) + 8px)) !important;
     bottom:10px !important;
     width:var(--ytps-side-width, 430px) !important;
     min-width:340px !important;
     max-width:min(680px, 56vw) !important;
     height:auto !important;
-    max-height:calc(100dvh - var(--stm-drawer-top, var(--topBarBlockSize, 48px)) - 18px) !important;
+    max-height:calc(100dvh - var(--ytps-side-top, calc(var(--stm-drawer-top, var(--topBarBlockSize, 48px)) + 8px)) - 10px) !important;
     margin:0 !important;
     padding:0 !important;
     transform:none !important;
@@ -1229,6 +1249,7 @@
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="right"][data-ytps-custom-height="1"] {
     bottom:auto !important;
     height:var(--ytps-dock-height) !important;
+    max-height:calc(100dvh - var(--ytps-side-top, calc(var(--stm-drawer-top, var(--topBarBlockSize, 48px)) + 8px)) - 10px) !important;
   }
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="left"] {
     left:10px !important;
@@ -1240,14 +1261,14 @@
   }
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="float"] {
     position:fixed !important;
-    top:var(--ytps-float-top, 56px) !important;
+    top:var(--ytps-float-top, 10px) !important;
     left:var(--ytps-float-left, 16px) !important;
     right:auto !important;
     bottom:auto !important;
     width:var(--ytps-side-width, 430px) !important;
     min-width:340px !important;
     max-width:min(680px, 60vw) !important;
-    max-height:min(82dvh, calc(100dvh - var(--ytps-float-top, 56px) - 14px)) !important;
+    max-height:min(82dvh, calc(100dvh - var(--ytps-float-top, 10px) - 10px)) !important;
     margin:0 !important;
     padding:0 !important;
     transform:none !important;
@@ -1258,7 +1279,7 @@
   }
   #top-settings-holder #persona-management-button #PersonaManagement#PersonaManagement.ytps-drawer-takeover[data-ytps-desktop-layout="float"][data-ytps-custom-height="1"] {
     height:var(--ytps-dock-height) !important;
-    max-height:calc(100dvh - var(--ytps-float-top, 56px) - 10px) !important;
+    max-height:calc(100dvh - var(--ytps-float-top, 10px) - 10px) !important;
   }
   #PersonaManagement.is-ytps-dragging,
   #PersonaManagement.is-ytps-resizing {

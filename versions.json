@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.25",
+  "latest": "1.2.26",
   "releases": [
+    {
+      "version": "1.2.26",
+      "branch": "v1.2.26",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复电脑端桌面工具条细节与侧栏顶距留白（零影响手机端）：① 加固顶部 `[左|中|右]` 分段控件与钉住按钮高度，彻底防止被外部酒馆主题全局 `button { min-height }` 撑高导致底部边框凸出顶栏遮住页签；② 靠左/靠右停靠自动识别顶栏横向占位（聊天栏顶栏未占到左右留白区时直接顶到 `10px` 贴边，满宽顶栏美化仍自动避让），且自由浮窗支持一路拖到屏幕最顶部（`8px`），不再被隐形顶线拦住。"
+    },
     {
       "version": "1.2.25",
       "branch": "v1.2.25",

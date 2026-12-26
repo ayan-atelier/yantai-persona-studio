@@ -19,6 +19,7 @@ const DESKTOP_MIN_WIDTH = 340;
 const DESKTOP_MAX_WIDTH = 680;
 const DESKTOP_MIN_HEIGHT = 240;
 const DESKTOP_MAX_HEIGHT = 3000;
+const DESKTOP_FLOAT_MIN_TOP = 8;
 const DESKTOP_EDGE_SNAP_PX = 28;
 const NATIVE_PERSONA_CONTROL_IDS = new Set([
   'persona_rename_button',
@@ -225,6 +226,35 @@ class App {
     }
     return 52;
   }
+  readSideDockTopPx(side, panelWidth) {
+    const { vw, isDesktop } = this.getDesktopViewport();
+    const fullTop = this.readMinDrawerTopPx();
+    const doc = globalThis.document;
+    const win = globalThis.window || globalThis;
+    if (!doc || !isDesktop) return fullTop;
+    const selectors = ['.stm-topbar', '#top-settings-holder', '#top-bar'];
+    let barRect = null;
+    for (const sel of selectors) {
+      const el = doc.querySelector?.(sel);
+      if (!el || el.hidden || typeof el.getBoundingClientRect !== 'function') continue;
+      if (typeof win?.getComputedStyle === 'function') {
+        try {
+          const cs = win.getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        } catch (_) { /* ignore */ }
+      }
+      const r = el.getBoundingClientRect();
+      if (r && r.width > 40 && r.height > 10 && r.height <= 140 && r.top <= 40) {
+        barRect = r;
+        break;
+      }
+    }
+    if (!barRect) return 10;
+    const dockLeft = side === 'left' ? 10 : Math.max(10, vw - panelWidth - 10);
+    const dockRight = dockLeft + panelWidth;
+    const overlapsTopBar = dockLeft < barRect.right + 6 && dockRight > barRect.left - 6;
+    return overlapsTopBar ? fullTop : 10;
+  }
   updateDesktopLayout(patch = {}) {
     const merged = normalizeDesktopLayout({ ...this.desktopLayout, ...patch });
     this.desktopLayout = merged;
@@ -272,6 +302,7 @@ class App {
         delete drawer.dataset.ytpsDragged;
       }
       drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-side-top');
       drawer.style?.removeProperty?.('--ytps-dock-height');
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');
@@ -286,7 +317,7 @@ class App {
     const minTop = this.readMinDrawerTopPx();
     const applyCustomHeight = topAnchor => {
       if (layout.height != null) {
-        const maxAllowedH = Math.max(DESKTOP_MIN_HEIGHT, Math.min(DESKTOP_MAX_HEIGHT, Math.round((vh || 960) - topAnchor - 12)));
+        const maxAllowedH = Math.max(DESKTOP_MIN_HEIGHT, Math.min(DESKTOP_MAX_HEIGHT, Math.round((vh || 960) - topAnchor - 10)));
         const height = clampDesktopNum(layout.height, DESKTOP_MIN_HEIGHT, maxAllowedH, DESKTOP_MIN_HEIGHT);
         drawer.setAttribute?.('data-ytps-custom-height', '1');
         drawer.style?.setProperty?.('--ytps-dock-height', `${height}px`);
@@ -304,6 +335,7 @@ class App {
         delete drawer.dataset.ytpsDragged;
       }
       drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-side-top');
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');
       applyCustomHeight(minTop);
@@ -322,23 +354,27 @@ class App {
     drawer.style?.setProperty?.('--ytps-side-width', `${width}px`);
 
     if (layout.mode === 'float') {
+      drawer.style?.removeProperty?.('--ytps-side-top');
       const maxLeft = Math.max(8, vw - width - 8);
       const clampedLeft = clampDesktopNum(layout.left ?? Math.max(12, vw - width - 12), 8, maxLeft, 12);
-      const maxTop = Math.max(minTop, vh - 180);
-      const clampedTop = clampDesktopNum(layout.top ?? minTop, minTop, maxTop, minTop);
+      const defaultFloatTop = this.readSideDockTopPx('right', width);
+      const maxTop = Math.max(DESKTOP_FLOAT_MIN_TOP, vh - 180);
+      const clampedTop = clampDesktopNum(layout.top ?? defaultFloatTop, DESKTOP_FLOAT_MIN_TOP, maxTop, defaultFloatTop);
       drawer.setAttribute?.('data-dragged', 'true');
       if (drawer.dataset) drawer.dataset.ytpsDragged = '1';
       drawer.style?.setProperty?.('--ytps-float-left', `${clampedLeft}px`);
       drawer.style?.setProperty?.('--ytps-float-top', `${clampedTop}px`);
       applyCustomHeight(clampedTop);
     } else {
+      const sideTop = this.readSideDockTopPx(layout.mode, width);
+      drawer.style?.setProperty?.('--ytps-side-top', `${sideTop}px`);
       if (drawer.dataset?.ytpsDragged === '1') {
         drawer.removeAttribute?.('data-dragged');
         delete drawer.dataset.ytpsDragged;
       }
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');
-      applyCustomHeight(minTop + 2);
+      applyCustomHeight(sideTop);
     }
 
     if (layout.pinned) {
@@ -370,9 +406,8 @@ class App {
           drawer.style.setProperty('--ytps-side-width', `${this._desktopDrag.width}px`);
         }
         const { vw, vh } = this.getDesktopViewport();
-        const minTop = this.readMinDrawerTopPx();
         const nextLeft = clampDesktopNum(this._desktopDrag.originLeft + dx, 8, Math.max(8, vw - this._desktopDrag.width - 8), 12);
-        const nextTop = clampDesktopNum(this._desktopDrag.originTop + dy, minTop, Math.max(minTop, vh - 160), minTop);
+        const nextTop = clampDesktopNum(this._desktopDrag.originTop + dy, DESKTOP_FLOAT_MIN_TOP, Math.max(DESKTOP_FLOAT_MIN_TOP, vh - 160), DESKTOP_FLOAT_MIN_TOP);
         this._desktopDrag.lastLeft = nextLeft;
         this._desktopDrag.lastTop = nextTop;
         drawer.style.setProperty('--ytps-float-left', `${nextLeft}px`);
@@ -608,6 +643,7 @@ class App {
       drawer.removeAttribute?.('data-ytps-custom-height');
       drawer.classList?.remove?.('is-ytps-dragging', 'is-ytps-resizing');
       drawer.style?.removeProperty?.('--ytps-side-width');
+      drawer.style?.removeProperty?.('--ytps-side-top');
       drawer.style?.removeProperty?.('--ytps-dock-height');
       drawer.style?.removeProperty?.('--ytps-float-left');
       drawer.style?.removeProperty?.('--ytps-float-top');

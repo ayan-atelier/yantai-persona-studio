@@ -317,3 +317,111 @@ test('v1.2.25 人设馆电脑端底边调高度、底角同步调宽高与双击
     globalThis.sessionStorage = prevSS;
   }
 });
+
+test('v1.2.26 人设馆桌面顶条防主题撑大越界 + 侧边自动贴顶 10px 与浮窗拖到顶部 8px', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+
+  const storeMap = new Map();
+  const fakeStorage = {
+    getItem: k => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: k => storeMap.delete(k),
+  };
+  const docListeners = new Map();
+  let topbarRect = { left: 560, right: 1360, top: 0, bottom: 44, width: 800, height: 44 };
+  const fakeTopbar = {
+    hidden: false,
+    getBoundingClientRect: () => topbarRect,
+  };
+  const doc = {
+    documentElement: { clientWidth: 1920, clientHeight: 1080 },
+    body: null,
+    createElement: tag => createMiniEl(tag, doc),
+    addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+    removeEventListener: (t, fn) => { const arr = docListeners.get(t); if (arr) docListeners.set(t, arr.filter(x => x !== fn)); },
+    dispatchEvent: evt => { for (const fn of (docListeners.get(evt.type) || [])) fn(evt); },
+    querySelector: sel => {
+      if (sel === '#PersonaManagement') return drawer;
+      if (sel === '#persona-management-block') return host;
+      if (sel === '.stm-topbar') return fakeTopbar;
+      if (sel.includes('.drawer-icon')) return icon;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  doc.body = createMiniEl('body', doc);
+  const drawer = createMiniEl('div', doc);
+  drawer.id = 'PersonaManagement';
+  drawer.className = 'drawer-content openDrawer ytps-drawer-takeover';
+  const host = createMiniEl('div', doc);
+  host.id = 'persona-management-block';
+  const icon = createMiniEl('div', doc);
+  icon.className = 'drawer-icon';
+  drawer.append(host);
+  doc.body.append(drawer, icon);
+
+  const win = {
+    innerWidth: 1920,
+    innerHeight: 1080,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: el => {
+      if (el === doc.body) return { getPropertyValue: () => '48px', paddingBottom: '0px' };
+      return { display: 'flex', visibility: 'visible', opacity: '1', getPropertyValue: () => '' };
+    },
+  };
+
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.localStorage = fakeStorage;
+  globalThis.sessionStorage = fakeStorage;
+
+  try {
+    const app = createApp({ adapter: { findNativePersonaPanel: () => host }, actions: {} });
+    app.open();
+
+    // 1) 居中顶栏未覆盖左右两侧空白时，侧靠直接贴顶 10px
+    app.updateDesktopLayout({ mode: 'left', width: 430 });
+    assert.equal(drawer.style.getPropertyValue('--ytps-side-top'), '10px');
+
+    // 2) 满宽顶栏美化覆盖全屏时，侧靠自动避让顶栏下方（54px）
+    topbarRect = { left: 0, right: 1920, top: 0, bottom: 48, width: 1920, height: 48 };
+    app.applyDesktopLayout();
+    assert.equal(drawer.style.getPropertyValue('--ytps-side-top'), '54px');
+
+    // 3) 自由拖动浮窗可一直拖到距顶部 8px
+    app.onPointerDown({
+      button: 0,
+      clientX: 520,
+      clientY: 70,
+      target: { closest: sel => (sel === '.ytps-desktop-drag' ? {} : null) },
+    });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 600, clientY: 10 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(app.desktopLayout.mode, 'float');
+    assert.equal(app.desktopLayout.top, 8);
+    assert.equal(drawer.style.getPropertyValue('--ytps-float-top'), '8px');
+
+    // 4) 窄屏（< 1200px）完整清理 --ytps-side-top 与桌面状态
+    win.innerWidth = 414;
+    app.applyDesktopLayout();
+    assert.equal(drawer.style.getPropertyValue('--ytps-side-top'), '');
+    assert.equal(drawer.getAttribute('data-ytps-desktop-layout'), null);
+
+    // 5) CSS 守卫：桌面顶条分段控件与按钮锁定 max-height/min-height !important，防止被主题撑出底边
+    const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(css.includes('#yt-persona-native-workspace .ytps-desktop-mode-seg'));
+    assert.ok(css.includes('max-height:20px !important;'));
+    assert.ok(css.includes('top:var(--ytps-side-top'));
+
+    app.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevLS;
+    globalThis.sessionStorage = prevSS;
+  }
+});
