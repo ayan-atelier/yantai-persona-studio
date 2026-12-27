@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.26",
+  "latest": "1.2.27",
   "releases": [
+    {
+      "version": "1.2.27",
+      "branch": "v1.2.27",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "原生透传兼容「PersonaTweaker（设定微调）」人设补丁脚本：当检测到已安装 PersonaTweaker 时，在人设馆顶栏第三方入口区自动露出「设定微调」胶囊（有生效角色/聊天补丁时实时高亮并展示总条数，如「设定微调 · 3」），点击即可直接唤起其原版管理弹窗，不再需要切回原生人设页操作，修改补丁后计数自动同步刷新；未安装该脚本的用户界面保持 0 变化。"
+    },
     {
       "version": "1.2.26",
       "branch": "v1.2.26",

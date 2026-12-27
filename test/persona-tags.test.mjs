@@ -568,3 +568,73 @@ test('v1.2.15 one-click-snapshot persona version switching: 同步版本切换�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.2.27 PersonaTweaker passthrough: 仅检测到 .persona-tweaker-widget 时在顶栏显示「设定微调」与实时补丁数并代理点击', async () => {
+  const prevDoc = globalThis.document;
+  const reports = [];
+  let triggerNotified = 0;
+  const app = createApp({
+    actions: { onExternalToolTriggered: () => { triggerNotified += 1; } },
+    report: (msg, type) => reports.push({ msg, type }),
+  });
+
+  try {
+    let manageClicks = 0;
+    const manageInput = {
+      id: '',
+      tagName: 'INPUT',
+      disabled: false,
+      getAttribute: () => null,
+      click() { manageClicks += 1; },
+    };
+    const summarySmall = { textContent: '角色补丁: 2条 | 聊天补丁: 1条' };
+    const tweakerWidget = {
+      querySelector: sel => {
+        if (sel.includes('menu_button')) return manageInput;
+        if (sel === 'small') return summarySmall;
+        return null;
+      },
+    };
+    const hostBlock = {
+      querySelectorAll: sel => (sel.includes('persona-tweaker-widget') ? [tweakerWidget] : []),
+    };
+    globalThis.document = {
+      querySelector: sel => (sel === '#persona-management-block' ? hostBlock : null),
+      querySelectorAll: sel => (sel.includes('persona-tweaker-widget') ? [tweakerWidget] : []),
+      getElementById: () => null,
+    };
+    const fakeBtn = {
+      dataset: { action: 'trigger-external-tool', extKey: 'persona_tweaker_widget' },
+      closest: () => fakeBtn,
+    };
+    app.host = hostBlock;
+    app.root = { contains: node => node === fakeBtn };
+
+    // 1) 存在生效补丁时：显示总补丁数、激活高亮，并正常代理点击打开管理弹窗
+    const tools = app.discoverExternalPersonaTools();
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0].key, 'persona_tweaker_widget');
+    assert.equal(tools[0].label, '设定微调 · 3');
+    assert.equal(tools[0].isActive, true);
+    assert.equal(tools[0].disabled, false);
+    assert.ok(tools[0].title.includes('角色补丁: 2条'));
+
+    await app.onClick({ target: fakeBtn, preventDefault() {}, stopPropagation() {} });
+    assert.equal(manageClicks, 1);
+    assert.equal(triggerNotified, 1);
+
+    // 2) 未进入角色卡/群聊（原生按钮 disabled）时：点击弹出友好提示，不静默无反应
+    manageInput.disabled = true;
+    summarySmall.textContent = '未选择角色或群聊';
+    const disabledTools = app.discoverExternalPersonaTools();
+    assert.equal(disabledTools[0].label, '设定微调');
+    assert.equal(disabledTools[0].isActive, false);
+    assert.equal(disabledTools[0].disabled, true);
+
+    await app.onClick({ target: fakeBtn, preventDefault() {}, stopPropagation() {} });
+    assert.equal(manageClicks, 1, '按钮 disabled 时不应误点原生控件');
+    assert.ok(reports.some(r => r.msg.includes('请先进入任意角色卡或群聊')));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

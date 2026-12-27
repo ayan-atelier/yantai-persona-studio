@@ -740,7 +740,6 @@ class App {
     const containers = block?.querySelectorAll
       ? [...block.querySelectorAll('.persona_controls_buttons_block')]
       : [...(document.querySelectorAll?.('.persona_controls_buttons_block') || [])];
-    if (!containers.length) return [];
     const found = [];
     const seen = new Set();
     let seq = 0;
@@ -778,8 +777,45 @@ class App {
           || node.getAttribute?.('aria-pressed') === 'true',
         );
         this._externalToolEls.set(key, node);
-        found.push({ key, id, title: rawTitle, label, iconClass, isActive });
+        found.push({ key, id, title: rawTitle, label, iconClass, isActive, disabled: Boolean(node.disabled) });
       }
+    }
+    // 透传 PersonaTweaker（设定微调）等挂载在 #persona_description 下方的第三方微调挂件，
+    // 仅在检测到真实挂件时展示入口与实时补丁计数，未安装该脚本的用户零界面变化。
+    const tweakerWidgets = [
+      ...(block?.querySelectorAll?.('.persona-tweaker-widget') || []),
+      ...(document.querySelectorAll?.('.persona-tweaker-widget') || []),
+    ];
+    for (const widget of tweakerWidgets) {
+      if (!widget || this.root?.contains?.(widget)) continue;
+      const trigger = widget.querySelector?.('input.menu_button, button.menu_button, input[type="submit"], input[type="button"], button');
+      if (!trigger) continue;
+      const key = 'persona_tweaker_widget';
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const summaryText = String(widget.querySelector?.('small')?.textContent || '').replace(/\s+/g, ' ').trim();
+      let totalPatches = 0;
+      for (const match of summaryText.matchAll(/(\d+)\s*条/g)) {
+        totalPatches += Number(match[1]) || 0;
+      }
+      const isDisabled = Boolean(
+        trigger.disabled === true
+        || (typeof trigger.hasAttribute === 'function' && trigger.hasAttribute('disabled')),
+      );
+      const label = totalPatches > 0 ? ('设定微调 · ' + totalPatches) : '设定微调';
+      const title = summaryText
+        ? ('设定微调（' + summaryText + '）')
+        : '设定微调（管理当前角色/聊天的人设微调补丁）';
+      this._externalToolEls.set(key, trigger);
+      found.push({
+        key,
+        id: String(trigger.id || ''),
+        title,
+        label,
+        iconClass: 'fa-solid fa-sliders',
+        isActive: totalPatches > 0,
+        disabled: isDisabled,
+      });
     }
     return found;
   }
@@ -795,7 +831,7 @@ class App {
     const prevDrawerScrollTop = keepScroll ? Number(drawerEl?.scrollTop || 0) : 0;
     const externalTools = this.discoverExternalPersonaTools();
     const extBarHtml = externalTools.length > 0
-      ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn' + (tool.isActive ? ' is-active' : '') + '" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"' + (tool.isActive ? ' aria-pressed="true"' : '') + '><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
+      ? '<div class="ytps-ext-tools" role="group" aria-label="第三方人设插件入口">' + externalTools.map(tool => '<button type="button" class="ytps-ext-tool-btn' + (tool.isActive ? ' is-active' : '') + (tool.disabled ? ' is-disabled' : '') + '" data-action="trigger-external-tool" data-ext-key="' + esc(tool.key) + '" title="' + esc(tool.title) + '"' + (tool.isActive ? ' aria-pressed="true"' : '') + '><i class="' + esc(tool.iconClass) + '" aria-hidden="true"></i><span>' + esc(tool.label) + '</span></button>').join('') + '</div>'
       : '';
     const desktopMode = this.desktopLayout?.mode || 'center';
     const desktopPinned = Boolean(this.desktopLayout?.pinned && desktopMode !== 'center');
@@ -1911,6 +1947,15 @@ class App {
     if (action === 'trigger-external-tool') {
       const key = String(el.dataset.extKey || '').trim();
       const target = this._externalToolEls?.get(key) || (key ? document.getElementById?.(key) : null);
+      if (target && (target.disabled === true || (typeof target.hasAttribute === 'function' && target.hasAttribute('disabled')))) {
+        this.options.report?.(
+          key === 'persona_tweaker_widget'
+            ? '请先进入任意角色卡或群聊，再管理设定微调。'
+            : '当前状态下该第三方插件按钮暂不可用。',
+          'info',
+        );
+        return;
+      }
       if (target && typeof target.click === 'function') {
         target.click();
         this.call('onExternalToolTriggered', key, String(target.id || '')).catch(() => {});

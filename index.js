@@ -4,11 +4,11 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.26';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.27';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
 import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.23';
 import { createStorage } from './storage.js?v=1.2.12';
-import * as uiModule from './ui.js?v=1.2.26';
+import * as uiModule from './ui.js?v=1.2.27';
 import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.16';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
@@ -2929,6 +2929,12 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
           avatarListObserver.observe(avatarList, { childList: true });
           panelObserverTargets.add(avatarList);
         }
+        const tweakerWidget = document.querySelector?.('.persona-tweaker-widget');
+        if (tweakerWidget && !panelObserverTargets.has(tweakerWidget)) {
+          panelObserver ||= new MutationObserver(() => scheduleExternalPersonaReconcile({ forceUiRender: true, followUpDelays: [80] }));
+          panelObserver.observe(tweakerWidget, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
+          panelObserverTargets.add(tweakerWidget);
+        }
         const toggleButton = document.querySelector('#persona-management-button');
         if (toggleButton && !panelObserverTargets.has(toggleButton.querySelector?.('.drawer-toggle') || toggleButton)) {
           const clickTarget = toggleButton.querySelector?.('.drawer-toggle') || toggleButton;
@@ -2952,8 +2958,9 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
           || element.id === 'one_click_snapshot_persona_version_button'
           || element.id === 'ocs_persona_favorite'
           || element.classList?.contains?.('ocs-dialog')
+          || element.classList?.contains?.('persona-tweaker-widget')
           || (element.tagName === 'DIALOG' && element.classList?.contains?.('popup'))
-          || element.querySelector?.('#one_click_snapshot_persona_version_hint, #one_click_snapshot_persona_version_button, #ocs_persona_favorite'),
+          || element.querySelector?.('#one_click_snapshot_persona_version_hint, #one_click_snapshot_persona_version_button, #ocs_persona_favorite, .persona-tweaker-widget'),
         );
       };
       // Keep the document observer to detect a lazy-mounted native drawer, but
