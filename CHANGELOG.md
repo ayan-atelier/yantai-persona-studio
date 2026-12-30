@@ -1,4 +1,8 @@
 # Changelog
+## 1.2.29
+
+- **加固「人设绑定世界书」切人设与切档同步兜底**：在 `selectNativePersona` 与 `syncActivePersonaUserName` 中主动核对并同步 `power_user.persona_description_lorebook`（及正文、位置、深度、角色参数与 `#persona_lore_button` 状态），避免酒馆 `setUserAvatar` 同头像提前返回或异步时序导致的人设专属世界书未实时生效、需手动挂作角色附加书的问题。
+
 ## 1.2.28
 
 - **彻底修复 Milo「人设助手」偶发声称“没收到角色卡与母版人设”且吞掉真实上游报错的连环 Bug**：

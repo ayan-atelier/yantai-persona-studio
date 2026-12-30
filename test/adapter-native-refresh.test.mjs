@@ -25,6 +25,7 @@ import {
   isPersonaModifiedLocally,
   hasRecentLocalPersonaMutation,
   clearLocalPersonaModificationsForTest,
+  syncActivePersonaRuntimeFields,
   syncActivePersonaUserName,
   deleteNativePersona,
   deleteNativePersonasBatch,
@@ -1285,5 +1286,76 @@ test('v1.2.18 library toolbar polish, batch delete/move-group UI, and mobile gal
     '手机端必须重置 .ytps-gallery-selection-head 的 flex-basis，防止纵排时撑出 180px 空壳高度',
   );
 });
+
+test('v1.2.29 selectNativePersona and syncActivePersonaUserName always keep persona_description_lorebook synced', async () => {
+  const context = {
+    name1: '阿砚',
+    user_avatar: 'p-lore.png',
+    powerUserSettings: {
+      user_avatar: 'p-lore.png',
+      persona_description: '',
+      persona_description_lorebook: '',
+      persona_description_position: 0,
+      persona_description_depth: 4,
+      persona_description_role: 0,
+      personas: {
+        'p-lore.png': '阿砚',
+        'p-plain.png': '路人',
+      },
+      persona_descriptions: {
+        'p-lore.png': {
+          description: '写在世界书里的主角',
+          lorebook: '我的U人设设定书',
+          position: 2,
+          depth: 3,
+          role: 1,
+        },
+        'p-plain.png': {
+          description: '普通人设',
+          lorebook: '',
+          position: 0,
+          depth: 4,
+          role: 0,
+        },
+      },
+    },
+    setUserName(next) {
+      this.name1 = next;
+    },
+  };
+
+  // 1) 同头像切人设时原生 setUserAvatar 会提前 return 不跑 selectCurrentPersona：人设馆必须主动把 persona_description_lorebook 同步到位
+  const api = {
+    user_avatar: 'p-lore.png',
+    setUserAvatar(nextId) {
+      if (this.user_avatar === nextId) return;
+      this.user_avatar = nextId;
+      context.user_avatar = nextId;
+      context.powerUserSettings.user_avatar = nextId;
+    },
+  };
+  await selectNativePersona('p-lore.png', context, api);
+  assert.equal(context.powerUserSettings.persona_description_lorebook, '我的U人设设定书');
+  assert.equal(context.powerUserSettings.persona_description, '写在世界书里的主角');
+  assert.equal(context.powerUserSettings.persona_description_position, 2);
+  assert.equal(context.powerUserSettings.persona_description_depth, 3);
+  assert.equal(context.powerUserSettings.persona_description_role, 1);
+
+  // 2) 切到未绑定世界书的人设时，必须清空旧的 persona_description_lorebook，绝不串书
+  await selectNativePersona('p-plain.png', context, api);
+  assert.equal(context.powerUserSettings.persona_description_lorebook, '');
+  assert.equal(context.powerUserSettings.persona_description, '普通人设');
+
+  // 3) 切回带世界书的人设，即使外部把 persona_description_lorebook 漂移清空，syncActivePersonaUserName 也能即时自愈
+  api.user_avatar = 'p-lore.png';
+  context.user_avatar = 'p-lore.png';
+  context.powerUserSettings.user_avatar = 'p-lore.png';
+  context.powerUserSettings.persona_description_lorebook = '';
+  const synced = await syncActivePersonaUserName(context, api);
+  assert.equal(synced, true);
+  assert.equal(context.powerUserSettings.persona_description_lorebook, '我的U人设设定书');
+  assert.equal(syncActivePersonaRuntimeFields(context, api, 'p-lore.png'), false, '已同步一致时应幂等返回 false');
+});
+
 
 

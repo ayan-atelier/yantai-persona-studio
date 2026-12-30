@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.28",
+  "latest": "1.2.29",
   "releases": [
+    {
+      "version": "1.2.29",
+      "branch": "v1.2.29",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "加固「人设绑定世界书」切人设与切档时的实时同步兜底：切人设（`selectNativePersona`）与跨端/切档恢复同步（`syncActivePersonaUserName`）时，主动核对并同步当前人设的 `persona_description_lorebook`、正文与注入位置参数（同时更新原生 `#persona_lore_button` 亮灯态），彻底杜绝酒馆 `setUserAvatar` 同头像提前返回或未等待异步落盘导致的人设绑定世界书未同步、发给 AI 时漏读的问题。"
+    },
     {
       "version": "1.2.28",
       "branch": "v1.2.28",
