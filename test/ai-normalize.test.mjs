@@ -21,6 +21,7 @@ import {
   salvageTruncatedJson,
   tryStMateAuxCompletion,
 } from '../ai.js';
+import { snapshot } from '../adapter.js';
 
 test('assistant normalization keeps common reply field aliases visible', () => {
   const result = normalize({ mode: 'chat', answer: '卡片上下文里仍然可以继续对话。' }, 'chat');
@@ -737,5 +738,110 @@ test('v1.2.28 Milo skips empty SSE keep-alive frames, preserves upstream errors,
   );
   assert.equal(blockedCalls, 1, '上游明确拒答/报错时应直接向用户展示原始错误，严禁偷偷清空资料重发');
 });
+
+test('v1.2.30 Milo reads User persona stored in persona-bound worldbook even when includeWorld is off or global/char worldbooks exceed 18k chars', async () => {
+  const hugeGlobalBook = {
+    entries: {
+      '0': { comment: '超大全局百科', key: ['百科'], content: '长'.repeat(22000), disable: false },
+    },
+  };
+  const personaBook = {
+    entries: {
+      '0': {
+        comment: 'User本体设定',
+        key: ['林知夏'],
+        content: '林知夏，24岁文物修复师，左腕有旧疤，说话温声但骨子里极倔。',
+        constant: true,
+        disable: false,
+      },
+      '1': {
+        comment: '已关闭草稿',
+        key: ['草稿'],
+        content: '这条是关闭的草稿',
+        disable: true,
+      },
+    },
+  };
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '顾临舟', avatar: 'gu.png', data: { name: '顾临舟', description: '古董鉴定师' } }],
+    user_avatar: 'u-summer.png',
+    powerUserSettings: {
+      user_avatar: 'u-summer.png',
+      persona_description: '',
+      persona_description_lorebook: '',
+      personas: { 'u-summer.png': '林知夏' },
+      persona_descriptions: {
+        'u-summer.png': {
+          description: '',
+          title: '正文写在世界书里',
+          lorebook: '林知夏人设世界书',
+        },
+      },
+    },
+  };
+  const mockWorldApi = {
+    world_names: ['超大全局书', '林知夏人设世界书'],
+    selected_world_info: ['超大全局书'],
+    world_info: { charLore: [] },
+    async loadWorldInfo(name) {
+      if (name === '超大全局书') return hugeGlobalBook;
+      if (name === '林知夏人设世界书') return personaBook;
+      return null;
+    },
+  };
+
+  // 1) 即使 includeWorld=false（默认不开「相关世界书」），snapshot 仍自动把人设绑定世界书装入 currentPersona.lorebookData
+  const snapNoWorld = await snapshot(ctx, { includeWorld: false, worldApi: mockWorldApi });
+  assert.equal(snapNoWorld.currentPersona.lorebook, '林知夏人设世界书');
+  assert.equal(snapNoWorld.currentPersona.lorebookData?.entries?.length, 2);
+  const promptNoWorld = dataPrompt('propose', {
+    request: '帮我基于现在的人设微调一版',
+    includeCard: true,
+    includeWorld: false,
+    refineCurrentPersona: true,
+    character: snapNoWorld.character,
+    currentPersona: snapNoWorld.currentPersona,
+    worldbook: '',
+  });
+  assert.ok(promptNoWorld.includes('林知夏，24岁文物修复师，左腕有旧疤'), '未开相关世界书时 Milo 仍必须完整收到人设绑定世界书条目');
+  assert.ok(promptNoWorld.includes('当前 User 人设绑定世界书'), '应向 Milo 明确说明人设正文在 personaSummary.lorebookEntries 中');
+  assert.ok(!promptNoWorld.includes('这条是关闭的草稿'), '停用条目不得混入有效正文');
+
+  // 2) 开启 includeWorld=true 且全局书高达 22000 字时：人设书排在首位且放进 personaSummary.lorebookEntries 独享预算，绝不被挤空成 entries: []
+  const snapWithWorld = await snapshot(ctx, { includeWorld: true, worldApi: mockWorldApi });
+  assert.equal(snapWithWorld.worldbook.selected[0], '林知夏人设世界书', '相关世界书排序应将人设绑定世界书置顶');
+  const promptWithWorld = dataPrompt('propose', {
+    request: '结合世界观和我的当前人设微调',
+    includeCard: true,
+    includeWorld: true,
+    refineCurrentPersona: true,
+    character: snapWithWorld.character,
+    currentPersona: snapWithWorld.currentPersona,
+    worldbook: snapWithWorld.worldbook,
+  });
+  assert.ok(promptWithWorld.includes('林知夏，24岁文物修复师，左腕有旧疤'), '大世界书共存时人设绑定世界书绝不能被 18k 预算挤空');
+  assert.ok(promptWithWorld.includes('完整内容已在 personaSummary.lorebookEntries 中提供'), 'worldbookExcerpt 中去重人设书，避免浪费大世界书预算');
+
+  // 3) 兜底 /api/worldinfo/get：即使 worldApi.loadWorldInfo 不可用也能通过接口读到人设绑定世界书
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/worldinfo/get')) {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (body.name === '林知夏人设世界书') {
+        return { ok: true, status: 200, json: async () => personaBook };
+      }
+    }
+    return { ok: false, status: 404, json: async () => null };
+  };
+  try {
+    const snapFallback = await snapshot(ctx, { includeWorld: false, worldApi: {} });
+    assert.equal(snapFallback.currentPersona.lorebookData?.unavailable, false);
+    assert.equal(snapFallback.currentPersona.lorebookData?.entries?.[0]?.comment, 'User本体设定');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
 
 

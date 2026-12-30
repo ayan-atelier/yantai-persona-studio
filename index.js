@@ -4,12 +4,12 @@
  * locks are read from ST; this extension adds an organiser, gallery and AI
  * helper around the existing panel.
  */
-import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.29';
+import { PERSONA_VERSION, createVersionManager } from './versions.js?v=1.2.30';
 import { openVersionDialog } from './version-ui.js?v=1.2.12';
-import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.29';
+import { createAdapter, getExtensionSettings, normalizePersonaTagCatalog, normalizePersonaTagList, normalizeTagColor } from './adapter.js?v=1.2.30';
 import { createStorage } from './storage.js?v=1.2.12';
 import * as uiModule from './ui.js?v=1.2.27';
-import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.28';
+import { createAiHelper, normalizeCustomTemplates, normalizeVibeChips } from './ai.js?v=1.2.30';
 import { createSyncClient } from './sync-client.js?v=1.2.12';
 
 (async () => {
@@ -1137,7 +1137,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
       includeChat,
       refineCurrentPersona,
       character: includeCard ? snapshot.character : '',
-      currentPersona: (includeCard || refineCurrentPersona) ? snapshot.currentPersona : '',
+      currentPersona: (includeCard || refineCurrentPersona || includeWorld) ? snapshot.currentPersona : '',
       worldbook: includeWorld ? snapshot.worldbook : '',
       chat: includeChat ? snapshot.chat : '',
     };
@@ -1414,7 +1414,7 @@ import { createSyncClient } from './sync-client.js?v=1.2.12';
     if (capturePersonaSnapshots(personas)) {
       scheduleSnapshotSave();
     }
-    const contextSnapshot = await adapter.contextSnapshot({ includeWorld: false });
+    const contextSnapshot = await adapter.contextSnapshot({ includeWorld: false, includePersonaLorebook: false });
     if (sequence !== refreshSequence || !app || disposed || state?.enabled === false) return;
     if (targetKey(activeTarget()) !== targetIdentity && retryCount < 2) {
       return refresh(retryCount + 1);

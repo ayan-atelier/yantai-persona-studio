@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "yantai-persona-studio",
-  "latest": "1.2.29",
+  "latest": "1.2.30",
   "releases": [
+    {
+      "version": "1.2.30",
+      "branch": "v1.2.30",
+      "settings_schema": 3,
+      "minimum_client_version": "1.16.0",
+      "notes": "修复 Milo「人设助手」无法读取 User 挂载世界书里的人设（误报为空）的三大隐患：① 只要当前人设绑定了专属世界书，Milo 读本时自动将其完整启用条目装入 `personaSummary.lorebookEntries`（独享 10,000～14,000 字符专属预算，且无需额外打开「相关世界书」开关也能直接读到）；② 勾选「相关世界书」时将人设绑定世界书排至首位并去重，彻底杜绝此前人设书排在最后被全局/角色大世界书吃光 18,000 字符预算截成空数组 `entries: []` 的问题；③ 补齐 `/api/worldinfo/get` 兜底读取与词条全关提示，Milo 提示词明确将人设绑定世界书视为当前 User 人设本体，不再把空 `description` 误判为空人设。"
+    },
     {
       "version": "1.2.29",
       "branch": "v1.2.29",

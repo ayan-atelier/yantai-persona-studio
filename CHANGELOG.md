@@ -1,4 +1,11 @@
 # Changelog
+## 1.2.30
+
+- **修复 Milo「人设助手」读不到 User 绑定世界书里的人设（误报为空）**：
+  - 当前人设绑定专属世界书时，Milo 读本自动加载该书启用条目放进 `personaSummary.lorebookEntries`（独享 10,000～14,000 字符预算，不开「相关世界书」开关也能直接读到）；
+  - 将人设绑定世界书在相关世界书列表移至首位并避免重复占满 18,000 字符共享预算，彻底解决此前被角色/全局大世界书挤空成 `entries: []` 的根因；
+  - 补齐 `/api/worldinfo/get` 兜底与条目全关（`disable: true`）精准提示。
+
 ## 1.2.29
 
 - **加固「人设绑定世界书」切人设与切档同步兜底**：在 `selectNativePersona` 与 `syncActivePersonaUserName` 中主动核对并同步 `power_user.persona_description_lorebook`（及正文、位置、深度、角色参数与 `#persona_lore_button` 状态），避免酒馆 `setUserAvatar` 同头像提前返回或异步时序导致的人设专属世界书未实时生效、需手动挂作角色附加书的问题。

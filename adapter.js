@@ -1282,7 +1282,15 @@ export function readNativePersona(context = getStContext(), api = null) {
   const item = listNativePersonas(context, api).find(persona => String(persona.id) === String(id));
   if (item) return item;
   const fallback = context?.persona ?? context?.currentPersona ?? context?.userPersona ?? {};
-  return { id: fallback?.id || fallback?.name || id || null, name: String(fallback?.name || fallback?.title || ''), description: String(fallback?.description || fallback?.content || fallback?.text || ''), title: String(fallback?.title || ''), raw: fallback };
+  const settings = powerSettings(context);
+  return {
+    id: fallback?.id || fallback?.name || id || null,
+    name: String(fallback?.name || fallback?.title || ''),
+    description: String(fallback?.description || fallback?.content || fallback?.text || ''),
+    title: String(fallback?.title || ''),
+    lorebook: String(fallback?.lorebook || settings?.persona_description_lorebook || settings?.personaDescriptionLorebook || ''),
+    raw: fallback,
+  };
 }
 function nativeLockCandidates(settings, context) {
   const chatMeta = getChatMetadata(context);
@@ -2537,15 +2545,85 @@ function normalizeChatMessages(value) {
   })).filter(item => item.mes.trim());
 }
 
-function worldNamesForContext(context, worldApi = {}) {
+function resolveActivePersonaLorebookName(context, api = null) {
+  const current = readNativePersona(context, api);
+  const power = powerSettings(context);
+  return String(
+    current?.lorebook
+    || power?.persona_description_lorebook
+    || power?.personaDescriptionLorebook
+    || '',
+  ).trim();
+}
+
+function normalizeLoadedWorldBookEntries(data) {
+  const entries = data?.entries && typeof data.entries === 'object' ? Object.values(data.entries) : [];
+  return entries.map(entry => ({
+    key: Array.isArray(entry?.key) ? entry.key.map(String).slice(0, 24) : entry?.key,
+    content: String(entry?.content ?? ''),
+    comment: String(entry?.comment ?? ''),
+    enabled: entry?.disable !== true,
+    constant: Boolean(entry?.constant),
+    position: entry?.position,
+    depth: entry?.depth,
+  }));
+}
+
+function matchWorldBookCanonicalName(rawName, worldApi = null) {
+  const wanted = String(rawName || '').trim();
+  if (!wanted) return '';
+  const list = Array.isArray(worldApi?.world_names) ? worldApi.world_names : [];
+  if (list.includes(rawName)) return rawName;
+  if (list.includes(wanted)) return wanted;
+  const trimmedHit = list.find(item => typeof item === 'string' && item.trim() === wanted);
+  return trimmedHit || wanted;
+}
+
+async function loadWorldBookEntriesByName(name, context, worldApi = null) {
+  const canonicalName = matchWorldBookCanonicalName(name, worldApi);
+  if (!canonicalName) return { ok: false, name: '', entries: [] };
+  let data = null;
+  if (typeof worldApi?.loadWorldInfo === 'function') {
+    try {
+      data = await worldApi.loadWorldInfo(canonicalName);
+    } catch (_) {
+      data = null;
+    }
+  }
+  if ((!data || typeof data !== 'object') && typeof globalThis.fetch === 'function') {
+    try {
+      const scriptMod = cachedScriptModule;
+      const getter = context?.getRequestHeaders || scriptMod?.getRequestHeaders || globalThis.getRequestHeaders;
+      const baseHeaders = typeof getter === 'function' ? (getter.call(context, { omitContentType: false }) || {}) : {};
+      const headers = { 'Content-Type': 'application/json', ...baseHeaders };
+      const resp = await globalThis.fetch('/api/worldinfo/get', {
+        method: 'POST',
+        headers,
+        cache: 'no-store',
+        credentials: 'same-origin',
+        body: JSON.stringify({ name: canonicalName }),
+      });
+      if (resp?.ok) {
+        const parsed = await resp.json().catch(() => null);
+        if (parsed && typeof parsed === 'object') data = parsed;
+      }
+    } catch (_) {
+      data = null;
+    }
+  }
+  if (!data || typeof data !== 'object') return { ok: false, name: canonicalName, entries: [] };
+  return { ok: true, name: canonicalName, entries: normalizeLoadedWorldBookEntries(data) };
+}
+
+function worldNamesForContext(context, worldApi = {}, api = null) {
   const names = [];
   const add = value => {
     if (Array.isArray(value)) value.forEach(add);
     else if (typeof value === 'string' && value.trim() && !names.includes(value.trim())) names.push(value.trim());
   };
-  // Global books are exposed by world-info.js, not by getContext().
-  add(worldApi.selected_world_info);
-  add(worldApi.world_info?.globalSelect);
+  // Put the active persona's bound lorebook FIRST so large global/character
+  // worldbooks can never starve it out of the prompt excerpt budget.
+  add(resolveActivePersonaLorebookName(context, api));
   const character = getCurrentCharacter(context);
   const data = character?.data || character || {};
   add(data?.extensions?.world);
@@ -2558,31 +2636,22 @@ function worldNamesForContext(context, worldApi = {}) {
   add(extra?.extraBooks);
   const metadata = getChatMetadata(context);
   add(metadata?.world_info ?? metadata?.worldInfo ?? metadata?.chatLorebook);
-  const power = powerSettings(context);
-  add(power?.persona_description_lorebook ?? power?.personaDescriptionLorebook);
+  // Global books are exposed by world-info.js, not by getContext().
+  add(worldApi.selected_world_info);
+  add(worldApi.world_info?.globalSelect);
   return names;
 }
 
-async function readRelatedWorldbooks(context) {
-  const worldApi = await import('/scripts/world-info.js').catch(() => null);
-  if (!worldApi) return { selected: [], books: [], unavailable: ['world-info.js'] };
-  const names = worldNamesForContext(context, worldApi);
+async function readRelatedWorldbooks(context, api = null, preloadedWorldApi = null) {
+  const worldApi = preloadedWorldApi || await import('/scripts/world-info.js').catch(() => null);
+  const names = worldNamesForContext(context, worldApi || {}, api);
+  if (!worldApi && names.length === 0) return { selected: [], books: [], unavailable: ['world-info.js'] };
   const books = [];
   const unavailable = [];
   for (const name of names) {
-    try {
-      const data = typeof worldApi.loadWorldInfo === 'function' ? await worldApi.loadWorldInfo(name) : null;
-      if (!data || typeof data !== 'object') { unavailable.push(name); continue; }
-      const entries = data.entries && typeof data.entries === 'object' ? Object.values(data.entries) : [];
-      books.push({ name, entries: entries.map(entry => ({
-        key: Array.isArray(entry?.key) ? entry.key.map(String).slice(0, 24) : entry?.key,
-        content: String(entry?.content ?? ''),
-        comment: String(entry?.comment ?? ''),
-        enabled: entry?.disable !== true,
-        position: entry?.position,
-        depth: entry?.depth,
-      })) });
-    } catch (_) { unavailable.push(name); }
+    const loaded = await loadWorldBookEntriesByName(name, context, worldApi);
+    if (!loaded.ok) { unavailable.push(name); continue; }
+    books.push({ name: loaded.name, entries: loaded.entries });
   }
   return { selected: names, books, unavailable };
 }
@@ -2591,15 +2660,44 @@ async function readRelatedWorldbooks(context) {
  * Read the native production context. World info is loaded through the
  * official world-info module rather than guessed from getContext(), which
  * intentionally does not expose the live world-book cache.
+ * When the active User persona binds a dedicated lorebook, always load its
+ * entries into `currentPersona.lorebookData` (unless `includePersonaLorebook: false`),
+ * so Milo reads User personas stored in worldbooks even when "相关世界书" is off.
  */
-export async function snapshot(context = getStContext(), { includeWorld = true } = {}) {
+export async function snapshot(context = getStContext(), { includeWorld = true, includePersonaLorebook = true, api = null, worldApi: injectedWorldApi = null } = {}) {
   const character = getCurrentCharacter(context); const data = character?.data || character || {};
-  const worldbook = includeWorld ? await readRelatedWorldbooks(context) : { selected: [], books: [], unavailable: [] };
+  const basePersona = readNativePersona(context, api);
+  const personaLoreName = resolveActivePersonaLorebookName(context, api);
+  const shouldLoadWorldApi = Boolean(includeWorld || (includePersonaLorebook && personaLoreName));
+  const worldApi = injectedWorldApi || (shouldLoadWorldApi ? await import('/scripts/world-info.js').catch(() => null) : null);
+  const worldbook = includeWorld ? await readRelatedWorldbooks(context, api, worldApi) : { selected: [], books: [], unavailable: [] };
+  let currentPersona = basePersona;
+  if (personaLoreName) {
+    let lorebookData = null;
+    if (includePersonaLorebook) {
+      const existing = Array.isArray(worldbook.books)
+        ? worldbook.books.find(book => String(book?.name || '').trim() === personaLoreName)
+        : null;
+      if (existing) {
+        lorebookData = { name: existing.name, entries: existing.entries, unavailable: false };
+      } else {
+        const loaded = await loadWorldBookEntriesByName(personaLoreName, context, worldApi);
+        lorebookData = loaded.ok
+          ? { name: loaded.name, entries: loaded.entries, unavailable: false }
+          : { name: personaLoreName, entries: [], unavailable: true };
+      }
+    }
+    currentPersona = {
+      ...basePersona,
+      lorebook: personaLoreName,
+      ...(lorebookData ? { lorebookData } : {}),
+    };
+  }
   return {
     character: { name: data.name || character?.name || '', description: data.description || character?.description || '', personality: data.personality || character?.personality || '', scenario: data.scenario || character?.scenario || '', first_mes: data.first_mes || character?.first_mes || '', mes_example: data.mes_example || character?.mes_example || '', creator_notes: data.creator_notes || character?.creator_notes || '', avatar: character?.avatar || '' },
     chat: normalizeChatMessages(context?.chat),
     worldbook,
-    currentPersona: readNativePersona(context),
+    currentPersona,
   };
 }
 
@@ -2720,6 +2818,6 @@ export function createAdapter({ namespace = EXTENSION_ID, version = '0.2.0', rep
     renameNativeTransferLabels(true);
     renameNativePersonaHeader(true);
   };
-  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), options), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), openPersonaLorebook: async bookName => openPersonaLorebook(bookName), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), deletePersonasBatch: async (ids = [], options = {}) => deleteNativePersonasBatch(ids, { ...options, context: context(), api: await loadNativeApi() }), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaRuntimeFields: (explicitId = '') => syncActivePersonaRuntimeFields(context(), native, explicitId), syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
+  return { context, on, off, dispose, loadNativeApi, loadExtensionState, saveExtensionState, normalizeState, readExternalPersonaTags: () => readExternalPersonaTags(context(), cachedScriptModule), readExternalPersonaVersion: (personaId = '') => readExternalPersonaVersion(personaId, context(), native), readLiveNativePersonaSignature: () => readLiveNativePersonaSignature(context(), native), preloadExternalTags: async () => { await scriptApi().catch(() => null); return readExternalPersonaTags(context(), cachedScriptModule); }, chatKey: ctx => getChatId(ctx) || 'current-chat', cardKey: ctx => getStableCardKey(ctx), cardFingerprint: ctx => getCardFingerprint(ctx), targetKey: personaTargetKey, threadMatchesTarget, currentCharacter: getCurrentCharacter, chatTitle: ctx => ctx?.chatMetadata?.title || ctx?.chatName || '当前存档', contextSnapshot: async (options = {}) => snapshot(context(), { ...options, api: native || await loadNativeApi().catch(() => null) }), nativePersonas, readNativePersona: () => readNativePersona(context(), native), readNativePersonas: nativePersonas, resolvePersona, createDraftPersona, createPersona: async value => createNativePersona(value, context(), await loadNativeApi()), referencesToPersona: () => [], clearPersonaReferences: async () => {}, writeBinding, applyPersona: async persona => selectNativePersona(persona?.nativeId || persona?.id, context(), await loadNativeApi()), setDefault: async id => setNativeDefaultPersona(id, context(), await loadNativeApi()), updatePersona: async (id, patch) => updateNativePersona(id, patch, context(), await loadNativeApi()), choosePersonaLorebook: async id => choosePersonaLorebook(id, context(), await loadNativeApi()), openPersonaLorebook: async bookName => openPersonaLorebook(bookName), deletePersona: async (id, options = {}) => deleteNativePersona(id, context(), await loadNativeApi(), options), deletePersonasBatch: async (ids = [], options = {}) => deleteNativePersonasBatch(ids, { ...options, context: context(), api: await loadNativeApi() }), purgeOrphanPersonas: async (ids = null, options = {}) => purgeOrphanNativePersonas(ids, { ...options, context: context(), api: await loadNativeApi() }), reconcileMissingAvatarPersonas: async () => reconcileMissingAvatarPersonas({ context: context(), api: await loadNativeApi() }), fetchExistingAvatarFiles: async (options = {}) => fetchExistingAvatarFiles({ ...options, context: context() }), flushNativeSettingsSave: async () => flushNativeSettingsSave(context()), duplicatePersona: async id => duplicateNativePersona(id, context(), await loadNativeApi()), focusNativePersona, findNativePersonaPanel, isElementVisible, openNativePersonaPanel, isNativePersonaPanelOpen, setNativeTakeover, setNativeEditMode, setNativePresentation: active => { renameNativeTransferLabels(active); renameNativePersonaHeader(active); }, installEntry, listNativePersonas, isPlaceholderPersonaName, isPlaceholderPersonaBody, isPlaceholderPersonaRecord, markPersonaDeletedLocally, isPersonaDeletedLocally, markAvatarFileAdded, markAvatarFileRemoved, markPersonaModifiedLocally, isPersonaModifiedLocally, hasRecentLocalPersonaMutation, syncActivePersonaRuntimeFields: (explicitId = '') => syncActivePersonaRuntimeFields(context(), native, explicitId), syncActivePersonaUserName: async (explicitName = '') => syncActivePersonaUserName(context(), native, explicitName), mergeNativePersonasFromPayload: (raw, options = {}) => mergeNativePersonasFromPayload(raw, { ...options, context: context(), api: native }), syncNativePersonasFromServer: async (options = {}) => syncNativePersonasFromServer({ ...options, context: context(), api: await loadNativeApi() }), readPersonaBindings: () => readPersonaBindings(context(), namespace), selectNativePersona: async id => selectNativePersona(id, context(), await loadNativeApi()), syncPersonaToChat: async options => syncCurrentPersonaToChat(context(), await loadNativeApi(), options), setNativeBinding: async (scope, id) => setNativeBinding(scope, id, context(), await loadNativeApi()), withPreservedOpeningSwipe: fn => withPreservedOpeningSwipe(fn, context()), uploadNativeAvatar, uploadGalleryAsset: async (file, options = {}) => uploadGalleryAsset(file, { ...options, context: context() }), deleteGalleryAsset: async url => deleteGalleryAsset(url, { context: context() }), removeLegacyGalleryAvatar: async file => removeLegacyGalleryAvatar(file, { context: context() }), report, version };
 }
 export { nativeApi, normalizeBinding, normalizeChatMessages, worldNamesForContext };
