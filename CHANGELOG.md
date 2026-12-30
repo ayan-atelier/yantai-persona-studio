@@ -1,4 +1,10 @@
 # Changelog
+## 1.2.28
+
+- **彻底修复 Milo「人设助手」偶发声称“没收到角色卡与母版人设”且吞掉真实上游报错的连环 Bug**：
+  - 修复直连 SSE 流式读取将空保活心跳帧（空 `data:` 行）误当成 `[DONE]` 提前 `break` 掐断的问题，适配思考模型与本地/中转反代长思考心跳保活；
+  - 彻底移除过去在异常/空回时悄悄清空 `character`、`currentPersona`、`worldbook`、`chat` 重跑的 `minimalInput()` 裸奔兜底：偶发空回改为**携带完整原始资料自动重试 1 次**；上游明确报错（`HTTP 400` / `429` / 安全拦截 `PROHIBITED_CONTENT` / 思考过程耗尽 `max_tokens` 等）直接在 Milo 错误条中展示**原始状态码与上游详情**（同时绕开酒馆宿主 `tryParseStreamingError` 会把 JSON 错误吞成 `[object Object]` 的老坑），方便一眼排查根因。
+
 ## 1.2.16
 
 - **人设助手 Milo 抗截断协议升级与精准中断诊断**：

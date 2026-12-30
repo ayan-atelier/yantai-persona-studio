@@ -814,16 +814,65 @@ function normalize(value, requestedMode = 'propose') {
   };
 }
 
+function formatUpstreamDetail(raw, maxLen = 260) {
+  const cleaned = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned === '[object Object]') return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+}
+
+function stringifyErrorPayload(errPayload) {
+  if (errPayload == null) return '';
+  if (typeof errPayload === 'string') return errPayload;
+  if (typeof errPayload?.message === 'string' && errPayload.message.trim()) return errPayload.message;
+  if (typeof errPayload?.detail === 'string' && errPayload.detail.trim()) return errPayload.detail;
+  try {
+    return JSON.stringify(errPayload);
+  } catch (_) {
+    return String(errPayload);
+  }
+}
+
+function extractHttpErrorMessage(status, errText = '') {
+  const statusTag = status ? `HTTP ${status}` : 'HTTP 错误';
+  const trimmed = String(errText || '').trim();
+  if (!trimmed) return `接口返回错误（${statusTag}）`;
+  try {
+    const errJson = JSON.parse(trimmed);
+    const detail = stringifyErrorPayload(errJson?.error)
+      || stringifyErrorPayload(errJson?.message)
+      || stringifyErrorPayload(errJson?.detail)
+      || '';
+    const cleanDetail = formatUpstreamDetail(detail, 280);
+    if (cleanDetail) {
+      const hasHttpTag = status && new RegExp(`HTTP\\s*${status}`, 'i').test(cleanDetail);
+      return hasHttpTag ? cleanDetail : `[${statusTag}] ${cleanDetail}`;
+    }
+  } catch (_) {
+    // Non-JSON error body; fall back to plain snippet below.
+  }
+  const plain = formatUpstreamDetail(trimmed, 280);
+  return plain ? `[${statusTag}] ${plain}` : `接口返回错误（${statusTag}）`;
+}
+
 function generationError(error) {
-  const raw = String(error?.message || error?.error?.message || error?.response?.data?.error?.message || error || '');
-  if (/PROHIBITED_CONTENT|prompt_blocked|blocked by Gemini/i.test(raw)) {
-    const e = new Error('Gemini 拒绝了这次请求：角色卡或制作资料里可能有模型不接受的内容。可以先关闭世界书/存档资料，只保留手动描述和安全角色摘要再试；人设馆没有修改任何数据。');
+  const raw = String(
+    error?.message
+    || stringifyErrorPayload(error?.error)
+    || stringifyErrorPayload(error?.response?.data?.error)
+    || error
+    || '',
+  );
+  const detail = formatUpstreamDetail(raw, 260);
+  if (/PROHIBITED_CONTENT|prompt_blocked|blocked by Gemini|content_filter|\bSAFETY\b/i.test(raw)) {
+    const suffix = detail ? `（上游返回：${detail}）` : '';
+    const e = new Error(`上游安全策略拦截了本次请求；人设馆未修改任何数据。${suffix}`);
     e.code = 'CONTENT_BLOCKED';
     e.cause = error;
     return e;
   }
   if (/Bad Request|invalid_request|\b400\b/i.test(raw)) {
-    const e = new Error('AI 请求参数或模型设置不被当前接口接受。请检查模型、API 设置后重试；人设馆没有修改任何数据。');
+    const suffix = detail ? `（上游返回：${detail}）` : '';
+    const e = new Error(`接口拒绝了本次请求（HTTP 400）；人设馆未修改任何数据。${suffix}`);
     e.code = 'BAD_REQUEST';
     e.cause = error;
     return e;
@@ -1112,25 +1161,26 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, useActivePres
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    if (typeof oaiMod.tryParseStreamingError === 'function') {
-      try { oaiMod.tryParseStreamingError(response, errText, { quiet: true }); } catch (parsedErr) { throw parsedErr; }
-    }
-    let errMsg = `接口返回错误状态 ${response.status}`;
-    try {
-      const errJson = JSON.parse(errText);
-      errMsg = errJson?.error?.message || errJson?.message || errMsg;
-    } catch (_) {
-      if (errText) errMsg = `${errMsg}: ${errText.slice(0, 240)}`;
-    }
-    throw new Error(errMsg);
+    throw new Error(extractHttpErrorMessage(response.status, errText));
   }
 
   if (!useStream) {
     const data = await response.json();
-    if (data?.error) throw new Error(data.error?.message || String(data.error));
-    const rawFinish = data?.choices?.[0]?.finish_reason || data?.candidates?.[0]?.finishReason || data?.stop_reason || '';
+    if (data?.error) throw new Error(stringifyErrorPayload(data.error) || '接口返回错误');
+    const rawFinish = data?.choices?.[0]?.finish_reason
+      || data?.candidates?.[0]?.finishReason
+      || data?.stop_reason
+      || data?.promptFeedback?.blockReason
+      || '';
     const interruptReason = classifyFinishReason(rawFinish);
-    return { text: textOf(data), kind: 'direct', streamInterrupted: Boolean(interruptReason), interruptReason };
+    return {
+      text: textOf(data),
+      kind: 'direct',
+      streamInterrupted: Boolean(interruptReason),
+      interruptReason,
+      finishReason: rawFinish ? String(rawFinish) : '',
+      hasReasoning: false,
+    };
   }
 
   const eventStream = sseMod.getEventSourceStream();
@@ -1139,13 +1189,15 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, useActivePres
   let text = '';
   let streamInterrupted = false;
   let interruptReason = '';
+  let rawFinishReason = '';
   const streamState = { reasoning: '', images: [], signature: '', toolSignatures: {} };
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      const rawData = value?.data;
-      if (!rawData || rawData === '[DONE]') break;
+      const rawData = typeof value?.data === 'string' ? value.data.trim() : '';
+      if (!rawData) continue;
+      if (rawData === '[DONE]') break;
       let parsedChunk;
       try {
         parsedChunk = JSON.parse(rawData);
@@ -1153,7 +1205,7 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, useActivePres
         continue;
       }
       if (parsedChunk?.error) {
-        const msg = parsedChunk.error?.message || String(parsedChunk.error);
+        const msg = stringifyErrorPayload(parsedChunk.error) || '流式接口返回错误';
         if (text.trim().length > 24) {
           streamInterrupted = true;
           interruptReason = /safety|prohibited|content_filter/i.test(msg) ? 'safety' : 'network';
@@ -1161,7 +1213,12 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, useActivePres
         }
         throw new Error(msg);
       }
-      const chunkFinish = parsedChunk?.choices?.[0]?.finish_reason || parsedChunk?.candidates?.[0]?.finishReason || parsedChunk?.delta?.stop_reason || '';
+      const chunkFinish = parsedChunk?.choices?.[0]?.finish_reason
+        || parsedChunk?.candidates?.[0]?.finishReason
+        || parsedChunk?.delta?.stop_reason
+        || parsedChunk?.promptFeedback?.blockReason
+        || '';
+      if (chunkFinish) rawFinishReason = String(chunkFinish);
       const mappedReason = classifyFinishReason(chunkFinish);
       if (mappedReason) {
         interruptReason = mappedReason;
@@ -1191,7 +1248,14 @@ async function tryDirectChatCompletion({ systemPrompt, userPrompt, useActivePres
   } finally {
     try { reader.releaseLock?.(); } catch (_) { /* ignore */ }
   }
-  return { text, kind: 'direct-stream', streamInterrupted, interruptReason };
+  return {
+    text,
+    kind: 'direct-stream',
+    streamInterrupted,
+    interruptReason,
+    finishReason: rawFinishReason,
+    hasReasoning: Boolean(streamState.reasoning && streamState.reasoning.trim()),
+  };
 }
 
 function fallbackGeneratorFrom(options = {}) {
@@ -1241,6 +1305,8 @@ async function generate(mode, input = {}, options = {}) {
           kind: auxResult.kind,
           streamInterrupted: auxResult.streamInterrupted,
           interruptReason: auxResult.interruptReason || '',
+          finishReason: auxResult.finishReason || '',
+          hasReasoning: Boolean(auxResult.hasReasoning),
         };
       }
       const directResult = await tryDirectChatCompletion({
@@ -1258,6 +1324,8 @@ async function generate(mode, input = {}, options = {}) {
           kind: directResult.kind,
           streamInterrupted: directResult.streamInterrupted,
           interruptReason: directResult.interruptReason || '',
+          finishReason: directResult.finishReason || '',
+          hasReasoning: Boolean(directResult.hasReasoning),
         };
       }
     }
@@ -1281,7 +1349,7 @@ async function generate(mode, input = {}, options = {}) {
     const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : 0;
     if (fallback.kind === 'direct-custom') {
       const raw = await invoke({ systemPrompt: systemBlock, prompt: userPrompt, stream: options.stream !== false, onStream: emitProgress, ...extra }, timeoutMs);
-      return { raw, kind: fallback.kind, streamInterrupted: false };
+      return { raw, kind: fallback.kind, streamInterrupted: false, interruptReason: '', finishReason: '', hasReasoning: false };
     }
     if (fallback.kind === 'quiet') {
       const raw = await invoke({
@@ -1291,47 +1359,55 @@ async function generate(mode, input = {}, options = {}) {
         skipWIAN: true,
         quietName: 'System',
       }, timeoutMs);
-      return { raw, kind: fallback.kind, streamInterrupted: false };
+      return { raw, kind: fallback.kind, streamInterrupted: false, interruptReason: '', finishReason: '', hasReasoning: false };
     }
     const raw = await invoke({ systemPrompt: systemBlock, prompt: userPrompt, ...extra }, timeoutMs);
-    return { raw, kind: fallback.kind, streamInterrupted: false };
+    return { raw, kind: fallback.kind, streamInterrupted: false, interruptReason: '', finishReason: '', hasReasoning: false };
   };
 
-  const minimalInput = () => ({
-    ...input,
-    includeCard: false,
-    includeWorld: false,
-    includeChat: false,
-    character: '',
-    currentPersona: '',
-    worldbook: '',
-    worldBook: '',
-    chat: '',
-  });
+  const buildEmptyOutcomeError = (res, retried = false) => {
+    const finish = String(res?.finishReason || '').trim();
+    const finishNote = finish ? `（上游终止原因：${finish}）` : '';
+    if (res?.interruptReason === 'safety') {
+      const e = new Error(`上游安全策略拦截了本次请求，未返回正文内容；人设馆未修改任何数据。${finishNote}`);
+      e.code = 'CONTENT_BLOCKED';
+      return e;
+    }
+    if (res?.interruptReason === 'length') {
+      return new Error(`模型在输出正文前已达长度上限（思考过程可能耗尽了 max_tokens），返回为空；人设馆未修改任何数据。${finishNote}`);
+    }
+    if (res?.hasReasoning) {
+      return new Error(`模型仅输出了思考过程、未吐出正文内容${retried ? '（已带完整资料重试 1 次仍无正文）' : ''}；可调整模型思考档位/输出上限后重试。${finishNote}`);
+    }
+    return new Error(`接口返回为空${retried ? '（已带完整资料自动重试 1 次仍无正文）' : ''}；请检查当前 API 连接、模型或代理状态后重试。${finishNote}`);
+  };
 
-  let fallbackAttempted = false;
+  // 绝不静默剥离角色卡 / 当前人设 / 世界书 / 存档上下文：
+  // 1) 上游明确报错时直接透出真实错误原因；
+  // 2) 仅对非明确拦截/超长的偶发空回，携带「完全相同的完整原始资料」自动重试 1 次。
+  let fullRetryAttempted = false;
   let outcome;
   try {
     outcome = await runOnce(input);
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    const normalizedError = generationError(error);
-    const canFallback = hasRichContext && ['BAD_REQUEST', 'CONTENT_BLOCKED'].includes(normalizedError?.code);
-    if (!canFallback) throw normalizedError;
-    fallbackAttempted = true;
-    try {
-      outcome = await runOnce(minimalInput());
-    } catch (_) {
-      throw normalizedError;
-    }
+    throw generationError(error);
   }
 
   if (!textOf(outcome.raw).trim()) {
-    if (hasRichContext && !fallbackAttempted) {
-      fallbackAttempted = true;
-      try { outcome = await runOnce(minimalInput()); } catch (error) { throw generationError(error); }
+    const hasExplicitStopReason = outcome.interruptReason === 'safety' || outcome.interruptReason === 'length';
+    if (!hasExplicitStopReason && !options.signal?.aborted) {
+      fullRetryAttempted = true;
+      try {
+        outcome = await runOnce(input);
+      } catch (error) {
+        if (options.signal?.aborted) throw error;
+        throw generationError(error);
+      }
     }
-    if (!textOf(outcome.raw).trim()) throw new Error('酒馆生成接口返回为空，请检查当前 API 连接或模型设置后重试。');
+    if (!textOf(outcome.raw).trim()) {
+      throw buildEmptyOutcomeError(outcome, fullRetryAttempted);
+    }
   }
 
   const parseOrSalvage = (rawValue, interrupted = false, reason = '') => {
@@ -1361,14 +1437,24 @@ async function generate(mode, input = {}, options = {}) {
   };
 
   let normalized = parseOrSalvage(outcome.raw, outcome.streamInterrupted, outcome.interruptReason || '');
-  if (hasRichContext && !fallbackAttempted && !normalized.reply && !normalized.candidates.length) {
-    try {
-      fallbackAttempted = true;
-      outcome = await runOnce(minimalInput());
-      if (!textOf(outcome.raw).trim()) throw new Error('empty fallback response');
+  if (!normalized.reply && !normalized.candidates.length) {
+    if (!fullRetryAttempted && !options.signal?.aborted) {
+      fullRetryAttempted = true;
+      try {
+        outcome = await runOnce(input);
+      } catch (error) {
+        if (options.signal?.aborted) throw error;
+        throw generationError(error);
+      }
+      if (!textOf(outcome.raw).trim()) {
+        throw buildEmptyOutcomeError(outcome, true);
+      }
       normalized = parseOrSalvage(outcome.raw, outcome.streamInterrupted, outcome.interruptReason || '');
-    } catch (error) {
-      throw generationError(error);
+    }
+    if (!normalized.reply && !normalized.candidates.length) {
+      const snippet = formatUpstreamDetail(textOf(outcome.raw), 180);
+      const suffix = snippet ? `（上游返回片段：${snippet}）` : '';
+      throw new Error(`接口返回内容未能解析出有效回复，请重试。${suffix}`);
     }
   }
   return { ...normalized, raw: outcome.raw, generator: outcome.kind, assistantName: ASSISTANT_NAME };
@@ -1432,4 +1518,4 @@ export function createAiHelper({ report = () => {} } = {}) {
   };
 }
 
-export { ASSISTANT_NAME, SYSTEM_PROMPT, normalize, parseJson, buildSafeContext, memoryText, dataPrompt, generationError, generate, tryStMateAuxCompletion };
+export { ASSISTANT_NAME, SYSTEM_PROMPT, normalize, parseJson, buildSafeContext, memoryText, dataPrompt, extractHttpErrorMessage, generationError, generate, tryStMateAuxCompletion };

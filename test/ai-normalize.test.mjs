@@ -7,9 +7,11 @@ import {
   buildAssistantMessages,
   collectActivePresetMessages,
   dataPrompt,
+  extractHttpErrorMessage,
   extractJsonPreview,
   extractTagPreview,
   generate,
+  generationError,
   inferCandidateName,
   interruptionSuffix,
   normalize,
@@ -651,6 +653,89 @@ test('v1.2.17 Milo mobile scroll chaining, compact active layout, live DOM promp
   assert.equal(app.state.aiBusy, false);
   assert.equal(app.state.aiStreaming, null);
   assert.equal(app.state.suggestions[0].title, '流式抢救版');
+});
+
+test('v1.2.28 Milo skips empty SSE keep-alive frames, preserves upstream errors, and retries transient empty reply with FULL original context (never minimalInput)', async () => {
+  const fs = await import('node:fs');
+  const aiSrc = fs.readFileSync(new URL('../ai.js', import.meta.url), 'utf8');
+
+  // 1) 源码回归校验：彻底移除 minimalInput 与会吐 [object Object] 的 tryParseStreamingError，且空 SSE data 帧必须 continue
+  assert.equal(aiSrc.includes('minimalInput'), false, '严禁再存在静默清空角色卡/人设上下文的 minimalInput 兜底');
+  assert.equal(aiSrc.includes('tryParseStreamingError'), false, '不再调用会把 JSON 报错吞成 [object Object] 的宿主 tryParseStreamingError');
+  assert.match(aiSrc, /if\s*\(\s*!rawData\s*\)\s*continue;\s*\r?\n\s*if\s*\(\s*rawData\s*===\s*'\[DONE\]'\s*\)\s*break;/);
+
+  // 2) HTTP JSON 错误体提取完整保留状态码与真实上游信息，绝不输出 [object Object]
+  assert.equal(
+    extractHttpErrorMessage(429, JSON.stringify({ error: { message: 'Quota exceeded for gemini-4-neon' } })),
+    '[HTTP 429] Quota exceeded for gemini-4-neon',
+  );
+  assert.equal(
+    extractHttpErrorMessage(400, JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT' } })),
+    '[HTTP 400] {"code":400,"status":"INVALID_ARGUMENT"}',
+  );
+
+  // 3) generationError 保留真实上游详情，方便一眼判断封堵/参数错误
+  const blocked = generationError(new Error('[HTTP 400] PROHIBITED_CONTENT: blocked by Gemini safety'));
+  assert.equal(blocked.code, 'CONTENT_BLOCKED');
+  assert.ok(blocked.message.includes('PROHIBITED_CONTENT'));
+  const badReq = generationError(new Error('[HTTP 400] Bad Request: invalid thinking budget'));
+  assert.equal(badReq.code, 'BAD_REQUEST');
+  assert.ok(badReq.message.includes('invalid thinking budget'));
+
+  const fullContextInput = {
+    request: '把这个十几岁版人设改成27岁前女友版',
+    includeCard: true,
+    includeWorld: true,
+    includeChat: true,
+    refineCurrentPersona: true,
+    character: { name: '裴知礼', description: '27岁，商界冷面总裁，旧日纠葛' },
+    currentPersona: { id: 'pzl.png', name: '清砚', description: '19岁在读大学生，爱用乳霜纸，娇气敏锐。' },
+    worldbook: '【设定集】沪海豪门认回与27岁HR终面重逢',
+    chat: [{ is_user: false, name: '裴知礼', mes: '裴知礼抬眼看着面试桌对面的清砚。' }],
+  };
+
+  // 4) 偶发空回时：自动带【完整原资料】重试 1 次，绝不丢弃角色卡/母版人设/世界书
+  const seenPrompts = [];
+  let emptyAttempt = 0;
+  const retriedRes = await generate('propose', fullContextInput, {
+    generateRaw: async ({ prompt }) => {
+      seenPrompts.push(prompt);
+      emptyAttempt += 1;
+      if (emptyAttempt === 1) return '';
+      return '<milo_reply mode="propose">按27岁重逢终面把清砚调好了。</milo_reply><milo_persona name="清砚" title="27岁前女友版">【姓名】清砚，27岁，仍保留乳霜纸小习惯。</milo_persona>';
+    },
+  });
+  assert.equal(seenPrompts.length, 2, '首次空回后应自动重试 1 次');
+  assert.ok(seenPrompts[1].includes('裴知礼'), '重试请求必须完整保留角色卡');
+  assert.ok(seenPrompts[1].includes('清砚') && seenPrompts[1].includes('乳霜纸'), '重试请求必须完整保留母版人设');
+  assert.ok(seenPrompts[1].includes('27岁HR终面重逢'), '重试请求必须完整保留世界书');
+  assert.equal(retriedRes.candidates[0].name, '清砚');
+
+  // 5) 重试后仍为空：直接报错，绝不静默扒光资料盲写
+  let stillEmptyCalls = 0;
+  await assert.rejects(
+    () => generate('propose', fullContextInput, {
+      generateRaw: async () => {
+        stillEmptyCalls += 1;
+        return '   ';
+      },
+    }),
+    /已带完整资料自动重试 1 次仍无正文/,
+  );
+  assert.equal(stillEmptyCalls, 2);
+
+  // 6) 上游明确返回 400 / PROHIBITED_CONTENT：立即透出真实错误，调用次数仅为 1（绝不清空资料偷跑第 2 次）
+  let blockedCalls = 0;
+  await assert.rejects(
+    () => generate('propose', fullContextInput, {
+      generateRaw: async () => {
+        blockedCalls += 1;
+        throw new Error('[HTTP 400] PROHIBITED_CONTENT from upstream');
+      },
+    }),
+    err => err?.code === 'CONTENT_BLOCKED' && err.message.includes('PROHIBITED_CONTENT from upstream'),
+  );
+  assert.equal(blockedCalls, 1, '上游明确拒答/报错时应直接向用户展示原始错误，严禁偷偷清空资料重发');
 });
 
 
