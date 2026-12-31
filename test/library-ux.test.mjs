@@ -601,3 +601,83 @@ test('v1.2.24 图库 3:4 智能护脸构图：按原图比例自动分流（超�
   assert.match(cssText, /#PersonaManagement #yt-persona-native-workspace \.ytps-asset-thumb\.is-orient-landscape > img/);
   assert.match(cssText, /\.ytps-current-avatar img,\.ytps-row-avatar img\s*\{[^}]*object-position:50% 18%;/);
 });
+
+test('v1.2.31 人设编辑页自动保存：输入防抖自动落盘、切页/关闭自动补盘，且新建人设表单绝不误自动创建', async () => {
+  const { doc, win } = createMiniDomEnv();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+
+  try {
+    const savedCalls = [];
+    const createdCalls = [];
+    const personas = [
+      { id: 'u-auto.png', name: '青天素雪', title: '旧备注', description: '旧描述', lorebook: '', isCurrent: true },
+    ];
+    const app = createApp({
+      version: '1.2.31',
+      adapter: { findNativePersonaPanel: () => doc.querySelector('#persona-management-block') },
+      actions: {
+        updatePersona: async (id, patch) => {
+          savedCalls.push({ id, patch });
+          personas[0] = { ...personas[0], name: patch.name, title: patch.note, description: patch.description };
+        },
+        createPersona: async payload => {
+          createdCalls.push(payload);
+          return { id: 'new-1.png', name: payload.name };
+        },
+        setTab: async () => {},
+        setEditingPersona: async () => {},
+        startNewPersona: async () => {},
+      },
+      getState: () => ({ state: { ui: { tab: 'editor' } }, current: { persona: personas[0], scope: 'card' }, target: {} }),
+    });
+    app.open();
+    app.update({
+      state: { ui: { tab: 'editor' }, personaMeta: {} },
+      personas,
+      current: { personaId: 'u-auto.png', persona: personas[0], scope: 'card' },
+      bindings: { card: 'u-auto.png' },
+    });
+    app.state.activeTab = 'editor';
+    app.state.editingPersonaId = 'u-auto.png';
+    app.render();
+    assert.match(app.root.innerHTML, /ytps-editor-save-state/, '编辑页应展示自动保存状态徽标');
+
+    // 1) 编辑正文后无需点保存按钮，停手触发防抖自动保存（使用较短测试延迟验证）
+    app.onInput({ target: { dataset: { field: 'editorDescription' }, value: '改后的新版人设描述' } });
+    assert.equal(app._editorAutoSaveStatus, 'pending');
+    app.scheduleEditorAutoSave(80);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(savedCalls.length, 1, '停手后应自动落盘一次');
+    assert.equal(savedCalls[0].id, 'u-auto.png');
+    assert.equal(savedCalls[0].patch.description, '改后的新版人设描述');
+    assert.equal(app._editorAutoSaveStatus, 'saved');
+
+    // 2) 刚改完备注还没到防抖时间就切走页签：必须立刻自动补盘绝不丢稿
+    app.onInput({ target: { dataset: { field: 'editorNote' }, value: '刚改的备注' } });
+    const tabBtn = doc.createElement('button');
+    tabBtn.dataset = { action: 'tab', tab: 'current' };
+    app.root.appendChild(tabBtn);
+    await app.onClick({ target: { closest: () => tabBtn }, preventDefault() {}, stopPropagation() {} });
+    assert.equal(savedCalls.length, 2, '切出编辑页前必须自动 flush 未存草稿');
+    assert.equal(savedCalls[1].patch.note, '刚改的备注');
+
+    // 3) 切到「新建人设」输入名字与描述：绝不触发自动保存或自动创建
+    app.state.activeTab = 'create';
+    app.state.creatingPersona = true;
+    app.state.editorDraft = { id: '', name: '', note: '', description: '', lorebook: '', tags: [], tagColors: {}, tagInput: '' };
+    app.onInput({ target: { dataset: { field: 'editorName' }, value: '未完成草稿' } });
+    await app.flushEditorAutoSave({ silent: true });
+    assert.equal(savedCalls.length, 2, '新建人设模式下不得误触发 updatePersona');
+    assert.equal(createdCalls.length, 0, '新建人设模式下不得自动创建半成品');
+    app.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});

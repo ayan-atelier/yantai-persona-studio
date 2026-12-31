@@ -360,6 +360,10 @@
 .ytps-field > span { display:flex; align-items:baseline; gap:5px; color:var(--ytps-text); font-weight:600; }
 .ytps-name-label { justify-content:space-between; gap:8px; }
 .ytps-name-label b { font-weight:600; }
+.ytps-editor-save-group { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; }
+.ytps-editor-save-state { font-size:10.5px; font-weight:400; color:var(--ytps-em); white-space:nowrap; }
+.ytps-editor-save-state[data-state="saved"] { color:var(--ytps-accent); }
+.ytps-editor-save-state[data-state="error"] { color:#e06c75; }
 .ytps-editor-save { min-height:28px; padding:3px 9px; font-size:11px; }
 .ytps-field > span small { color:var(--ytps-em); font-weight:400; }
 .ytps-field .ytps-textarea { min-height:138px; }

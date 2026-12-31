@@ -202,6 +202,9 @@ class App {
     this._desktopResize = null;
     this._desktopCleanups = [];
     this._expandedVariantFolders = new Set();
+    this._editorAutoSaveTimer = null;
+    this._editorAutoSaveStatus = 'idle';
+    this._editorAutoSaveInFlight = null;
     this.state = { activeTab: 'current', gallerySheet: 'avatars', galleryThumbFit: this.localUi.galleryThumbFit === 'contain' ? 'contain' : 'smart', selectedAssetId: '', renamingAssetId: '', renamingAssetDraft: '', editingPersonaId: '', libraryGroup: 'all', libraryTags: [], libraryFoldSameName: this.localUi.libraryFoldSameName !== false, personaGroups: [], personaTags: [], externalTags: { byPersonaId: {}, catalog: [] }, externalVersion: null, personaMeta: {}, personas: [], gallery: [], nativeGallery: [], drafts: [], assistantThreads: {}, assistantActiveThreadKey: '', assistantTemplateId: 'auto', assistantUseActivePreset: false, assistantTemplates: [], assistantVibeChips: null, assistantVibes: [], vibeManageOpen: false, vibeDraftLabel: '', vibeDraftHint: '', tplPanelOpen: false, tplHelpId: '', tplEditorOpen: false, tplEditorDraft: null, confirmDeleteTplId: '', current: {}, target: {}, aiBusy: false, aiStreaming: null, aiError: '', importedCandidates: {}, aiSessionFresh: false, query: '', assetQuery: '', aiPrompt: '', includeCard: true, includeWorld: false, includeChat: false, editorDraft: null, recentCreatedPersona: null };
   }
   getDesktopViewport() {
@@ -628,8 +631,15 @@ class App {
     return this;
   }
   open() { if (!this.mount()) return null; this.visible = true; this.render(); return this; }
-  close() { this.closePersonaPreview(); this.visible = false; if (this.root && !this.root.hidden) this.root.hidden = true; return this; }
+  close() {
+    void this.flushEditorAutoSave({ silent: true, clearDraft: false });
+    this.closePersonaPreview();
+    this.visible = false;
+    if (this.root && !this.root.hidden) this.root.hidden = true;
+    return this;
+  }
   dispose() {
+    this.clearEditorAutoSaveTimer();
     this.closePersonaPreview();
     this._desktopDrag = null;
     this._desktopResize = null;
@@ -1073,8 +1083,132 @@ class App {
     draft.tagColorPickedManually = false;
     this.state.editorDraft = draft;
     this.render();
+    if (!creating && draft.id) this.scheduleEditorAutoSave(400);
     if (focusInput) this.root?.querySelector('[data-field="editorTagInput"]')?.focus();
     return true;
+  }
+  clearEditorAutoSaveTimer() {
+    if (this._editorAutoSaveTimer) {
+      clearTimeout(this._editorAutoSaveTimer);
+      this._editorAutoSaveTimer = null;
+    }
+  }
+  editorAutoSaveLabel(status = this._editorAutoSaveStatus) {
+    if (status === 'pending') return '待保存…';
+    if (status === 'saving') return '保存中…';
+    if (status === 'saved') return '已自动保存';
+    if (status === 'error') return '保存失败';
+    return '自动保存';
+  }
+  setEditorAutoSaveStatus(status = 'idle') {
+    this._editorAutoSaveStatus = status;
+    const badge = this.root?.querySelector?.('.ytps-editor-save-state');
+    if (badge) {
+      badge.textContent = this.editorAutoSaveLabel(status);
+      if (badge.dataset) badge.dataset.state = status;
+    }
+  }
+  isEditorDraftDirty(draft = this.state.editorDraft) {
+    if (!draft || this.state.creatingPersona) return false;
+    const id = String(draft.id || '').trim();
+    if (!id) return false;
+    const persona = (this.state.personas || []).find(item => String(item.id) === id);
+    if (!persona) return false;
+    const curTags = normalizePersonaTagList(this.personaTagsFor(persona).map(t => t.name));
+    const nextTags = normalizePersonaTagList(draft.tags);
+    const tagsEqual = curTags.length === nextTags.length && curTags.every((t, i) => t === nextTags[i]);
+    const curColors = {};
+    for (const t of this.personaTagsFor(persona)) {
+      curColors[t.name.toLocaleLowerCase()] = String(t.color || '').toLowerCase();
+    }
+    const nextColorMap = draft.tagColors && typeof draft.tagColors === 'object' ? draft.tagColors : {};
+    const colorsEqual = nextTags.every(tag => {
+      const k = tag.toLocaleLowerCase();
+      const nextC = String(nextColorMap[k] || '').toLowerCase();
+      return !nextC || nextC === curColors[k];
+    });
+    return (
+      String(draft.name ?? '') !== String(persona.name ?? '')
+      || String(draft.note ?? '') !== String(persona.title ?? '')
+      || String(draft.description ?? '') !== String(persona.description ?? '')
+      || String(draft.lorebook ?? '') !== String(persona.lorebook ?? '')
+      || !tagsEqual
+      || !colorsEqual
+    );
+  }
+  scheduleEditorAutoSave(delayMs = 900) {
+    if (this.state.creatingPersona || this.state.activeTab !== 'editor') return;
+    const draft = this.state.editorDraft;
+    if (!draft || !String(draft.id || '').trim()) return;
+    this.clearEditorAutoSaveTimer();
+    if (!this.isEditorDraftDirty(draft)) {
+      this.setEditorAutoSaveStatus('idle');
+      return;
+    }
+    this.setEditorAutoSaveStatus('pending');
+    const wait = Math.max(80, Number(delayMs) || 900);
+    this._editorAutoSaveTimer = setTimeout(() => {
+      this._editorAutoSaveTimer = null;
+      void this.flushEditorAutoSave({ silent: true, clearDraft: false });
+    }, wait);
+  }
+  async flushEditorAutoSave({ silent = true, clearDraft = false, explicitId = '' } = {}) {
+    this.clearEditorAutoSaveTimer();
+    if (this._editorAutoSaveInFlight) {
+      try { await this._editorAutoSaveInFlight; } catch (_) { /* ignore */ }
+    }
+    const draft = this.state.editorDraft;
+    const id = String(explicitId || draft?.id || '').trim();
+    if (!draft || !id || this.state.creatingPersona) return false;
+    if (!silent && String(draft.tagInput || '').trim()) {
+      this.commitEditorTags(draft.tagInput, { focusInput: false });
+    }
+    if (silent && !String(draft.name || '').trim()) {
+      // 玩家正在清空改名中途暂不覆盖，待输入新名称后再落盘
+      this.setEditorAutoSaveStatus('pending');
+      return false;
+    }
+    if (silent && !this.isEditorDraftDirty(draft)) {
+      this.setEditorAutoSaveStatus('idle');
+      return false;
+    }
+    const nextTags = normalizePersonaTagList(draft.tags);
+    const nextTagColors = draft.tagColors && typeof draft.tagColors === 'object' ? { ...draft.tagColors } : {};
+    const payload = {
+      name: draft.name,
+      note: draft.note,
+      description: draft.description,
+      lorebook: draft.lorebook,
+      tags: nextTags,
+      tagColors: nextTagColors,
+    };
+    this.setEditorAutoSaveStatus('saving');
+    const run = (async () => {
+      try {
+        await this.call('updatePersona', id, payload);
+        this.setEditorAutoSaveStatus('saved');
+        if (clearDraft) {
+          this.state.editorDraft = null;
+          if (!silent) this.options.report?.('人设资料已保存。', 'success');
+          this.render();
+        } else if (!silent) {
+          this.options.report?.('人设资料已保存。', 'success');
+        }
+        return true;
+      } catch (error) {
+        this.setEditorAutoSaveStatus('error');
+        if (!silent) this.options.report?.(error.message || String(error), 'error');
+        return false;
+      }
+    })();
+    this._editorAutoSaveInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this._editorAutoSaveInFlight === run) {
+        this._editorAutoSaveInFlight = null;
+      }
+    }
   }
   personaGroups() {
     const groups = Array.isArray(this.state.personaGroups) ? this.state.personaGroups : [];
@@ -1371,7 +1505,8 @@ class App {
       ? '<button class="ytps-btn ytps-quiet ytps-lorebook-open-btn" data-action="open-lorebook" data-book="' + esc(draftLorebook) + '" type="button" title="一键跳转到这本世界书"><i class="fa-solid fa-earth-asia"></i> 查看</button>'
       : '';
     const lorebookField = '<div class="ytps-field ytps-lorebook-field"><span>绑定人设世界书 <small>可留空</small></span><div class="ytps-lorebook-picker"><input class="ytps-input" data-field="editorLorebook" value="' + esc(draft.lorebook) + '" placeholder="未选择" readonly><button class="ytps-btn" data-action="choose-lorebook" data-id="' + esc(id) + '" type="button"><i class="fa-solid fa-book-open"></i> 选择</button>' + openLorebookBtn + '</div></div>';
-    const saveButton = '<button class="ytps-btn ytps-primary ytps-editor-save" data-action="save-editor" data-id="' + esc(id) + '"><i class="fa-solid fa-check"></i> 保存修改</button>';
+    const saveStatus = '<span class="ytps-editor-save-state" data-state="' + esc(this._editorAutoSaveStatus || 'idle') + '">' + esc(this.editorAutoSaveLabel()) + '</span>';
+    const saveButton = '<span class="ytps-editor-save-group">' + saveStatus + '<button class="ytps-btn ytps-primary ytps-editor-save" data-action="save-editor" data-id="' + esc(id) + '"><i class="fa-solid fa-check"></i> 保存修改</button></span>';
     const nativeEditButton = '<button class="ytps-btn ytps-quiet ytps-editor-native" data-action="open-native-edit" data-id="' + esc(id) + '"><i class="fa-solid fa-sliders"></i> 原生编辑</button>';
     return '<div class="ytps-editor"><div class="ytps-editor-layout"><button type="button" class="ytps-editor-avatar" data-action="editor-avatar-gallery" title="点击打开人设头像图库">' + image + '<span class="ytps-editor-avatar-hint"><i class="fa-solid fa-images"></i> 更换头像</span></button><div class="ytps-editor-fields"><div class="ytps-name-note-row"><label class="ytps-field ytps-name-field"><span class="ytps-name-label"><b>名称</b></span><input class="ytps-input" data-field="editorName" value="' + esc(draft.name) + '" placeholder="人设名称"></label><label class="ytps-field ytps-note-field"><span class="ytps-name-label"><span><b>备注</b> <small>显示在头像下面</small></span>' + saveButton + '</span><input class="ytps-input" data-field="editorNote" value="' + esc(draft.note) + '" placeholder="一句简短说明"></label></div><label class="ytps-field"><span>描述</span><textarea class="ytps-textarea" data-field="editorDescription" placeholder="这份人设会以什么身份进入故事？">' + esc(draft.description) + '</textarea></label>' + tagEditorField + lorebookField + '</div></div><section class="ytps-editor-section"><div class="ytps-section-title"><strong>常用归属</strong><span>选择后会沿用酒馆原生绑定</span>' + nativeEditButton + '</div><div class="ytps-choice-grid"><button class="ytps-choice ' + (currentScope === 'none' ? 'is-active' : '') + '" data-action="editor-unbind" data-id="' + esc(id) + '">未绑定</button>' + scopeButton('global', '默认') + scopeButton('card', '当前角色卡') + scopeButton('chat', '当前存档') + '</div></section><div class="ytps-editor-footer"><button class="ytps-btn ytps-quiet" data-action="export-persona" data-id="' + esc(id) + '"><i class="fa-solid fa-file-export"></i> 导出</button></div></div>';
   }
@@ -2013,6 +2148,7 @@ class App {
       if (!draft || !tag) return;
       draft.tags = normalizePersonaTagList(draft.tags).filter(item => item.toLocaleLowerCase() !== tag);
       this.render();
+      if (!this.state.creatingPersona && draft.id) this.scheduleEditorAutoSave(400);
       return;
     }
     if (action === 'editor-cycle-tag-color') {
@@ -2025,6 +2161,7 @@ class App {
       const idx = PERSONA_TAG_PALETTE.findIndex(hex => hex.toLowerCase() === currentColor);
       draft.tagColors[lower] = PERSONA_TAG_PALETTE[(idx + 1) % PERSONA_TAG_PALETTE.length];
       this.render();
+      if (!this.state.creatingPersona && draft.id) this.scheduleEditorAutoSave(400);
       return;
     }
     if (action === 'rename-persona-group') {
@@ -2146,6 +2283,9 @@ class App {
       return;
     }
     if (action === 'tab') {
+      if (this.state.activeTab === 'editor' && el.dataset.tab !== 'editor') {
+        await this.flushEditorAutoSave({ silent: true, clearDraft: false });
+      }
       if (el.dataset.tab !== 'library') {
         this.state.libraryBatchMode = false;
         this.state.librarySelectedIds = [];
@@ -2340,12 +2480,7 @@ class App {
     if (action === 'save-editor') {
       const draft = this.state.editorDraft;
       if (!draft || !el.dataset.id) return;
-      if (String(draft.tagInput || '').trim()) {
-        this.commitEditorTags(draft.tagInput, { focusInput: false });
-      }
-      const nextTags = normalizePersonaTagList(draft.tags);
-      const nextTagColors = draft.tagColors && typeof draft.tagColors === 'object' ? draft.tagColors : {};
-      try { await this.call('updatePersona', el.dataset.id, { name: draft.name, note: draft.note, description: draft.description, lorebook: draft.lorebook, tags: nextTags, tagColors: nextTagColors }); this.options.report?.('人设资料已保存。', 'success'); this.state.editorDraft = null; this.render(); } catch (error) { this.options.report?.(error.message || String(error), 'error'); }
+      await this.flushEditorAutoSave({ silent: false, clearDraft: true, explicitId: el.dataset.id });
       return;
     }
     if (action === 'save-new-persona') {
@@ -2906,10 +3041,13 @@ class App {
       const map = { editorName: 'name', editorNote: 'note', editorDescription: 'description', editorLorebook: 'lorebook' };
       const key = map[field];
       if (key) {
-        const persona = this.editorPersona();
+        const persona = this.state.creatingPersona ? {} : this.editorPersona();
         const draft = this.state.editorDraft && String(this.state.editorDraft.id || '') === String(persona.id || '') ? this.state.editorDraft : { id: persona.id || '' };
         draft[key] = event.target.value;
         this.state.editorDraft = draft;
+        if (!this.state.creatingPersona && draft.id) {
+          this.scheduleEditorAutoSave(900);
+        }
       }
       return;
     }
@@ -2997,7 +3135,7 @@ class App {
     }
     if (field.startsWith('editor')) {
       const map = { editorName: 'name', editorNote: 'note', editorDescription: 'description', editorLorebook: 'lorebook' };
-      const key = map[field]; if (key) { const persona = this.editorPersona(); const draft = this.state.editorDraft || { id: persona.id || '' }; draft[key] = value; this.state.editorDraft = draft; }
+      const key = map[field]; if (key) { const persona = this.state.creatingPersona ? {} : this.editorPersona(); const draft = this.state.editorDraft || { id: persona.id || '' }; draft[key] = value; this.state.editorDraft = draft; if (!this.state.creatingPersona && draft.id) this.scheduleEditorAutoSave(450); }
     }
   }
   onKeyDown(event) {
